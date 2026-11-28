@@ -1,0 +1,52 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_user_delegation_user,user.delegation User,model_user_delegation,base.group_user,1,0,0,0
+access_user_delegation_admin,user.delegation Admin,model_user_delegation,base.group_erp_manager,1,1,1,1
+
+access_approval_task_user,approval.task user,model_approval_task,base.group_user,1,1,1,0
+access_approval_task_admin,approval.task admin,model_approval_task,base.group_system,1,1,1,1
+
+access_approval_attachment_reference_user,approval.attachment.reference user,model_approval_attachment_reference,base.group_user,1,0,0,0
+access_approval_attachment_reference_admin,approval.attachment.reference admin,model_approval_attachment_reference,base.group_system,1,1,1,1
+
+access_approval_audit_log_user,approval.task.audit.log user,model_approval_audit_log,base.group_user,1,1,1,0
+access_approval_audit_log_admin,approval.task.audit.log admin,model_approval_audit_log,base.group_system,1,1,1,1
+
+access_approval_document_read_user,approval.document.user,model_approval_document,base.group_user,1,0,0,0
+access_approval_document_manager,approval.document.manager,model_approval_document,base.group_system,1,1,1,1
+
+access_approval_responsible_read_user,approval.responsible.user,model_approval_responsible,base.group_user,1,0,0,0
+access_approval_responsible_manager,approval.responsible.manager,model_approval_responsible,base.group_system,1,1,1,1
+
+access_approval_template_read_user,Read Approval Template,model_approval_template,base.group_user,1,0,0,0
+access_approval_template_system_user,CRUD Approval Template,model_approval_template,base.group_system,1,1,1,1
+access_approval_template_line_read_user,Read Approval Template Line,model_approval_template_line,base.group_user,1,0,0,0
+access_approval_template_line_system_user,CRUD Approval Template Line,model_approval_template_line,base.group_system,1,1,1,1
+access_approval_template_notification_read_user,Read Approval Template Notification,model_approval_template_notification,base.group_user,1,0,0,0
+access_approval_template_notification_system_user,CRUD Approval Template Notification,model_approval_template_notification,base.group_system,1,1,1,1
+
+access_approval_instance_user,Approval Instance,model_approval_instance,base.group_user,1,1,1,1
+access_approval_task_line_user,Approval Task Line,model_approval_task_line,base.group_user,1,1,1,1
+
+access_approval_matrix_rule_user,approval.matrix.rule.user,model_approval_matrix_rule,base.group_user,1,0,0,0
+access_approval_matrix_rule_manager,approval.matrix.rule.manager,model_approval_matrix_rule,base.group_system,1,1,1,1
+access_approval_matrix_rule_line_user,approval.matrix.rule.user,model_approval_matrix_rule_line,base.group_user,1,0,0,0
+access_approval_matrix_rule_line_manager,approval.matrix.rule.manager,model_approval_matrix_rule_line,base.group_system,1,1,1,1
+
+access_popup_reject_message_wizard,popup.reject.message.wizard Wizard,model_popup_reject_message_wizard,base.group_user,1,1,1,1
+access_popup_approve_message_wizard,popup.approve.message.wizard Wizard,model_popup_approve_message_wizard,base.group_user,1,1,1,1
+access_popup_reset_message_wizard,popup.reset.message.wizard Wizard,model_popup_reset_message_wizard,base.group_user,1,1,1,1
+access_popup_sign_message_wizard,popup.sign.message.wizard Wizard,model_popup_sign_message_wizard,base.group_user,1,1,1,1
+
+access_approval_task_assignment_history_user,approval.task.assignment.history.user,model_approval_task_assignment_history,base.group_user,1,0,0,0
+access_approval_task_assignment_history_system,approval.task.assignment.history.system,model_approval_task_assignment_history,base.group_system,1,1,1,1
+
+access_notification_template_user,access.notification.template user,model_notification_template,base.group_user,1,0,0,0
+access_notification_template_group_system,access.notification.template group_system,model_notification_template,base.group_system,1,1,1,1
+
+access_notification_log_user,access.notification.log user,model_notification_log,base.group_user,1,1,1,0
+access_notification_log_group_system,access.notification.log group_system,model_notification_log,base.group_system,1,1,1,1
+
+access_reminder_log_user,access.reminder.log user,model_reminder_log,base.group_user,1,0,0,0
+access_reminder_log_group_system,access.reminder.log group_system,model_reminder_log,base.group_system,1,1,1,1
+
+access_approval_demo_user,approval.demo.user,model_approval_demo,base.group_user,1,1,1,1

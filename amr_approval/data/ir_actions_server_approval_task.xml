@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record model="ir.actions.server" id="action_server_approval_task_send_notification">
+    <field name="name">Send Notification</field>
+    <field name="model_id" ref="model_approval_task"/>
+    <field name="binding_model_id" ref="model_approval_task"/>
+    <field name="binding_view_types">list</field>
+    <field name="state">code</field>
+    <field name="code">records.action_send_notification()</field>
+    <field name="groups_id" eval="[(6, 0, [ref('base.group_system')])]"/>
+  </record>
+
+  <record model="ir.actions.server" id="action_server_approval_task_send_reminder">
+    <field name="name">Send Reminder</field>
+    <field name="model_id" ref="model_approval_task"/>
+    <field name="binding_model_id" ref="model_approval_task"/>
+    <field name="binding_view_types">list</field>
+    <field name="state">code</field>
+    <field name="code">records.action_send_reminder()</field>
+    <field name="groups_id" eval="[(6, 0, [ref('base.group_system')])]"/>
+  </record>
+</odoo>
