@@ -1,8 +1,149 @@
+from unittest.mock import patch
+
 from odoo.tests import HttpCase, tagged
 
 
 @tagged('post_install', '-at_install')
 class TestIssuerBrowser(HttpCase):
+    def test_discovery_visibility(self):
+        issuer = self.env['oidc.issuer.register'].create({
+            'issuer': 'https://browser-discovery.example', 'client_id': 'synthetic',
+        })
+        action = self.env.ref('amr_resource.action_resource_issuers')
+        self.browser_js(
+            '/web#id=%s&model=oidc.issuer.register&view_type=form&action=%s' % (issuer.id, action.id),
+            """
+            (async function () {
+                async function wait(fn) {
+                    for (var i = 0; i < 150; i++) {
+                        if (fn()) return;
+                        await new Promise(resolve => setTimeout(resolve, 100));
+                    }
+                    throw new Error('Timeout waiting for discovery button');
+                }
+                function visible() {
+                    var el = document.querySelector('button[name="action_discover_endpoints"]');
+                    return el && el.offsetParent !== null;
+                }
+                (await wait(() => Array.from(document.querySelectorAll('.nav-link')).find(e => e.textContent.trim() === 'Static endpoints'))).click();
+                await wait(visible);
+                document.querySelector('button[name="action_to_production"]').click();
+                await wait(() => document.querySelector('.o_statusbar_status button[data-value="production"][aria-checked="true"]'));
+                if (visible()) throw new Error('Discovery visible in production');
+                console.log('test successful');
+            })().catch(error => console.error(error));
+            """, login='admin', timeout=100,
+        )
+
+    def test_catalog_readonly(self):
+        issuer = self.env['oidc.issuer.register'].create({
+            'issuer': 'https://browser-catalog.example', 'client_id': 'synthetic',
+        })
+        action = self.env.ref('amr_resource.action_resource_issuers')
+        self.browser_js(
+            '/web#id=%s&model=oidc.issuer.register&view_type=form&action=%s' % (issuer.id, action.id),
+            """
+            (async function () {
+                async function wait(fn) {
+                    for (var i = 0; i < 150; i++) {
+                        var value = fn(); if (value) return value;
+                        await new Promise(resolve => setTimeout(resolve, 100));
+                    }
+                    throw new Error('Timeout in catalog');
+                }
+                (await wait(() => Array.from(document.querySelectorAll('.nav-link')).find(e => e.textContent.trim() === 'Algorithm Policy'))).click();
+                (await wait(() => Array.from(document.querySelectorAll('button')).find(e => e.textContent.trim() === 'Supported Algorithms' && e.offsetParent !== null))).click();
+                var list = await wait(() => document.querySelector('.o_list_view'));
+                await wait(() => list.textContent.includes('RS256'));
+                if (list.textContent.includes('HS256')) throw new Error('Unsupported algorithm exposed');
+                if (document.querySelector('.o_list_button_add') || document.querySelector('.o_list_button_edit') || list.querySelector('input:not([disabled])')) throw new Error('Catalog editable');
+                var row = list.querySelector('.o_data_row');
+                if (!row) throw new Error('Catalog row missing');
+                row.click();
+                await new Promise(resolve => setTimeout(resolve, 500));
+                if (document.querySelector('.o_form_button_edit, .o_form_editable, .o_list_editable')) throw new Error('Catalog row editable');
+                console.log('test successful');
+            })().catch(error => console.error(error));
+            """, login='admin', timeout=100,
+        )
+
+    def test_discovery_new_form(self):
+        action = self.env.ref('amr_resource.action_resource_issuers')
+        response = {'issuer': 'https://browser-new-discovery.example', 'jwks_uri': 'https://keys.example/new'}
+        with patch('odoo.addons.amr_resource.models.trust_registry.fetch_json', return_value=response) as fetch, \
+             patch('odoo.addons.amr_resource.models.trust_registry.preflight_endpoint'):
+            self.browser_js(
+                '/web#action=%s' % action.id,
+                """
+                (async function () {
+                    async function wait(fn) {
+                        for (var i = 0; i < 150; i++) {
+                            var value = fn(); if (value) return value;
+                            await new Promise(resolve => setTimeout(resolve, 100));
+                        }
+                        throw new Error('Timeout in new discovery');
+                    }
+                    (await wait(() => document.querySelector('.o_list_button_add'))).click();
+                    for (var pair of [['issuer', 'https://browser-new-discovery.example'], ['client_id', 'synthetic']]) {
+                        var input = await wait(() => document.querySelector('input[name="' + pair[0] + '"]'));
+                        input.value = pair[1];
+                        input.dispatchEvent(new Event('input', {bubbles: true}));
+                        input.dispatchEvent(new Event('change', {bubbles: true}));
+                    }
+                    (await wait(() => Array.from(document.querySelectorAll('.nav-link')).find(e => e.textContent.trim() === 'Static endpoints'))).click();
+                    (await wait(() => document.querySelector('button[name="action_discover_endpoints"]'))).click();
+                    await wait(() => document.querySelector('[name="jwks_uri"]') && document.querySelector('[name="jwks_uri"]').textContent.includes('https://keys.example/new'));
+                    console.log('test successful');
+                })().catch(error => console.error(error));
+                """, login='admin', timeout=100,
+            )
+            fetch.assert_called_once_with(response['issuer'] + '/.well-known/openid-configuration')
+        issuer = self.env['oidc.issuer.register'].search([('issuer', '=', response['issuer'])])
+        self.assertEqual(len(issuer), 1)
+        self.assertEqual(issuer.jwks_uri, response['jwks_uri'])
+
+    def test_discovery_unsaved_form(self):
+        issuer = self.env['oidc.issuer.register'].create({
+            'issuer': 'https://browser-unsaved.example', 'client_id': 'before',
+            'jwks_uri': 'https://old.example/jwks',
+            'token_endpoint': 'https://old.example/token',
+            'introspection_endpoint': 'https://old.example/introspect',
+        })
+        action = self.env.ref('amr_resource.action_resource_issuers')
+        response = {'issuer': issuer.issuer, 'jwks_uri': 'https://keys.example/jwks',
+                    'token_endpoint': 'https://keys.example/token',
+                    'introspection_endpoint': 'https://keys.example/introspect'}
+        with patch('odoo.addons.amr_resource.models.trust_registry.fetch_json', return_value=response) as fetch, \
+             patch('odoo.addons.amr_resource.models.trust_registry.preflight_endpoint'):
+            self.browser_js(
+                '/web#id=%s&model=oidc.issuer.register&view_type=form&action=%s' % (issuer.id, action.id),
+                """
+                (async function () {
+                    async function wait(fn) {
+                        for (var i = 0; i < 150; i++) {
+                            var value = fn(); if (value) return value;
+                            await new Promise(resolve => setTimeout(resolve, 100));
+                        }
+                        throw new Error('Timeout in unsaved discovery');
+                    }
+                    (await wait(() => document.querySelector('.o_form_button_edit'))).click();
+                    var input = await wait(() => document.querySelector('input[name="client_id"]'));
+                    input.value = 'after';
+                    input.dispatchEvent(new Event('input', {bubbles: true}));
+                    input.dispatchEvent(new Event('change', {bubbles: true}));
+                    (await wait(() => Array.from(document.querySelectorAll('.nav-link')).find(e => e.textContent.trim() === 'Static endpoints'))).click();
+                    (await wait(() => document.querySelector('button[name="action_discover_endpoints"]'))).click();
+                    await wait(() => document.querySelector('[name="jwks_uri"]') && document.querySelector('[name="jwks_uri"]').textContent.includes('https://keys.example/jwks'));
+                    console.log('test successful');
+                })().catch(error => console.error(error));
+                """, login='admin', timeout=100,
+            )
+            fetch.assert_called_once_with(issuer.issuer + '/.well-known/openid-configuration')
+        issuer.invalidate_cache()
+        self.assertEqual(issuer.client_id, 'after')
+        for field in ('jwks_uri', 'token_endpoint', 'introspection_endpoint'):
+            self.assertEqual(issuer[field], response[field])
+
     def test_lifecycle(self):
         issuer = self.env['oidc.issuer.register'].create({
             'issuer': 'https://browser-lifecycle.test', 'client_id': 'browser-client',
@@ -211,7 +352,8 @@ class TestIssuerBrowser(HttpCase):
                 for (var i = 0; i < 150; i++) {
                     var dialog = document.querySelector('.modal-dialog');
                     if (dialog && dialog.textContent.match(/access|permission|rights/i)) {
-                        if (document.querySelector('.o_form_view button[name="action_to_production"]')) throw new Error('lifecycle button exposed');
+                        if (document.querySelector('.o_form_view button[name="action_to_production"], .o_form_view button[name="action_discover_endpoints"]')) throw new Error('protected button exposed');
+                        if (document.body.textContent.includes('Supported Algorithms')) throw new Error('catalog exposed');
                         console.log('test successful');
                         return;
                     }

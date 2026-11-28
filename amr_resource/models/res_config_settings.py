@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
 from odoo import api, fields, models
-
+from odoo.exceptions import AccessError
 
 class ResConfigSettings(models.TransientModel):
     _inherit = "res.config.settings"
@@ -50,6 +50,5 @@ class ResConfigSettings(models.TransientModel):
         registry = self.env['oidc.issuer.register']
         registry.check_access_rights('read')
         if not registry._registry_role('amr_resource.group_oidc_trust_admin'):
-            from odoo.exceptions import AccessError
             raise AccessError('Registry access denied.')
         return self.env.ref('amr_resource.action_resource_issuers').read()[0]

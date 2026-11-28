@@ -25,7 +25,21 @@ Dokumen berikut menjadi rujukan desain untuk validasi OAuth access token. Rujuka
 
 ### Kebijakan lokal dan status implementasi
 
-Standar tidak menetapkan urutan mapping, aturan fallback, ACL, atau cara memilih `res.users`; itu kebijakan produk. Konfigurasi endpoint bersifat statis: discovery, validasi metadata issuer, capability/grant dan metode autentikasi metadata RFC 8414 tidak didukung. Pengujian sintaks endpoint dan issuer claim bukan pengganti validasi metadata. Smoke import lulus, tetapi bukan bukti instalasi; perilaku autentikasi, policy revision, ORM/ACL dan lifecycle belum dapat diklaim berfungsi. Suite unit memakai mock dan tidak membuktikan instalasi, transaksi, provider, atau UAT.
+Standar tidak menetapkan urutan mapping, aturan fallback, ACL, atau cara memilih `res.users`; itu kebijakan produk. Trust admin dapat menjalankan OIDC Discovery secara manual pada issuer draft untuk mengisi endpoint setelah validasi issuer dan endpoint; verifikasi token tidak menjalankan discovery otomatis. Capability/grant dan metode autentikasi metadata RFC 8414 tidak didukung. Pengujian sintaks endpoint dan issuer claim bukan pengganti validasi metadata. Smoke import lulus, tetapi bukan bukti instalasi; perilaku autentikasi, policy revision, ORM/ACL dan lifecycle belum dapat diklaim berfungsi. Suite unit memakai mock dan tidak membuktikan instalasi, transaksi, provider, atau UAT.
+
+## Batas katalog algoritma
+
+Katalog RS256 tidak menjamin kemampuan verifikasi setiap issuer. Verifikasi JWT juga memerlukan policy algoritma yang aktif dan metadata kunci yang sesuai: `kid` harus cocok, kunci RSA untuk signature, serta `alg` dan `key_ops` bila tersedia harus sesuai. Metadata discovery bukan bukti dukungan verifikasi access token.
+
+## Audit sebelum upgrade policy JWT
+
+Upgrade dapat memutus autentikasi JWT issuer lama: policy kosong atau seluruh algoritma nonaktif menolak JWT, termasuk issuer yang sebelumnya mengandalkan fallback RS256. Discovery tidak membuat atau mengaktifkan policy. Profil opaque dapat tetap production tanpa policy algoritma.
+
+Sebelum upgrade, trust admin perlu:
+
+1. Inventarisasi semua issuer JWT aktif, termasuk yang sudah production; periksa Algorithm Policy dan kunci/JWKS yang dipercaya tanpa mencatat token atau secret.
+2. Untuk setiap issuer JWT, pastikan minimal satu algoritma aktif yang didukung (saat ini RS256) cocok dengan algoritma kunci dan token yang sah. Jangan mengaktifkan algoritma yang tidak dipercaya hanya untuk menghindari penolakan.
+3. Rencanakan backup, rollback, dan perubahan terotorisasi; uji upgrade serta autentikasi pada lingkungan disposable sebelum rollout. Jika policy perlu diubah, pindahkan issuer ke draft, atur policy, lalu kembalikan ke production sesuai prosedur yang disetujui. Jadwalkan potensi gangguan dan verifikasi setelah upgrade.
 
 ## Batas produk
 

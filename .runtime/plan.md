@@ -1,0 +1,8 @@
+# Rencana
+
+Status: **rencana dan keputusan analisis disetujui Owner; belum diimplementasikan atau diuji**. Tidak ada implementasi pada tahap analisis.
+
+1. Rancang aksi discovery satu record pada `amr_resource/models/trust_registry.py` dan tombol Odoo 13 di `views/trust_registry_views.xml`. Batasi tombol dan guard server aksi ke grup trust admin dan state draft; izinkan record arsip jika draft. Gunakan record tersimpan dan perilaku simpan form Odoo standar. ACL dan record rule tetap berlaku tanpa bypass `sudo`; enforcement ORM umum di luar cakupan.
+2. Bangun URL discovery sesuai OIDC Discovery 1.0; GET hanya melalui `fetch_json` tanpa kredensial. Validasi objek JSON, exact issuer dan setiap endpoint non-null dengan `preflight_endpoint` atau validasi setara sebelum satu perubahan atomik. Endpoint valid menimpa nilai lama; hilang/null mempertahankan nilai lama, tanpa kewajiban endpoint tambahan per profil. Tolak seluruh hasil jika ada endpoint tidak valid, sebut semua nama field yang ditolak tanpa URL atau detail jaringan. Kegagalan lain memakai pesan aman dan mempertahankan nilai lama.
+3. Tampilkan katalog `oidc.algorithm` lokal read-only hanya untuk trust admin. Jangan menyimpan metadata discovery, membuat algoritma, atau mengubah policy. Batasi perubahan pada `amr_resource`; jangan mengubah runtime verifikasi token. Hindari JavaScript bila view Odoo cukup.
+4. Tambahkan uji unit transport/aksi dengan mock jaringan, uji integrasi Python Odoo untuk kriteria penerimaan, transaksi, akses dan state, serta uji browser tombol/form. Jalankan UAT `acceptance-criteria.md` pada Odoo 13 Community; catat hasil aktual, bukti dan keterbatasan lingkungan. Kegagalan atau pengujian yang belum dijalankan tidak dianggap lulus.

@@ -30,9 +30,11 @@ def load_trust_registry():
     with odoo_modules() as _:
         import odoo
         odoo.SUPERUSER_ID = 1
+        odoo._ = lambda text: text
         with patch.dict(sys.modules, dict(packages, **{'amr_resource.models.helper': helper,
                                                         'amr_resource.models.trust_registry': module})):
             spec.loader.exec_module(module)
+            setattr(module, 'OidcAlgorithm', sys.modules['amr_resource.models.oidc_alogritma'].OidcAlgorithm)
     return module
 
 
@@ -84,26 +86,26 @@ class TestTrustStateTransitions(unittest.TestCase):
 
     def test_policy_algorithms_match_supported_key_algorithm(self):
         self.assertEqual(
-            self.module._policy_algorithms([('RS256', True)], {'alg': 'RS256'}),
+            self.module.OidcAlgorithm()._policy_algorithms([('RS256', True)], {'alg': 'RS256'}),
             frozenset({'RS256'}))
         with self.assertRaises(self.module.ValidationError):
-            self.module._policy_algorithms([('RS256', True)], {'alg': 'HS256'})
+            self.module.OidcAlgorithm()._policy_algorithms([('RS256', True)], {'alg': 'HS256'})
         with self.assertRaises(self.module.ValidationError):
-            self.module._policy_algorithms([('none', True)], {})
+            self.module.OidcAlgorithm()._policy_algorithms([('none', True)], {})
 
     def test_policy_algorithms_reject_invalid_shapes_and_disabled_policy(self):
         for policy, metadata in ((None, {}), ([('RS256', 1)], {}),
                                  ([('RS256', False)], {})):
             with self.subTest(policy=policy):
                 with self.assertRaises(self.module.ValidationError):
-                    self.module._policy_algorithms(policy, metadata)
+                    self.module.OidcAlgorithm()._policy_algorithms(policy, metadata)
 
     def test_effective_algorithms_intersects_enabled_and_supported(self):
         self.assertEqual(
-            self.module._policy_algorithms([('RS256', True)], {'alg': 'RS256'}),
+            self.module.OidcAlgorithm()._policy_algorithms([('RS256', True)], {'alg': 'RS256'}),
             frozenset({'RS256'}))
         with self.assertRaises(self.module.ValidationError):
-            self.module._policy_algorithms([('RS256', True)], {'alg': 'HS256'})
+            self.module.OidcAlgorithm()._policy_algorithms([('RS256', True)], {'alg': 'HS256'})
 
     def test_https_url_rejects_local_and_unsafe_endpoints(self):
         for url in ('http://issuer.example', 'https://localhost/token',
@@ -113,14 +115,29 @@ class TestTrustStateTransitions(unittest.TestCase):
         self.assertTrue(self.module._https_url('https://issuer.example/token'))
 
     def test_mapping_validation_requires_unique_positive_sequences(self):
-        good = [{'sequence': 1, 'field_user': 'login', 'jwt_key': 'sub', 'active': True}]
-        self.assertTrue(self.module._validate_mapping_rows(good))
-        for rows in (good + [dict(good[0])],
-                     [{'sequence': 0, 'field_user': 'login', 'jwt_key': 'sub', 'active': True}],
-                     [{'sequence': 1, 'field_user': 'login', 'jwt_key': 'sub', 'active': 1}]):
+        good = dict(sequence=1, field_user='login', jwt_key='sub', active=True)
+        def check(values, mode='mapping'):
+            issuer = types.SimpleNamespace(resolver_mode=mode)
+            issuer.user_mapping_ids = [types.SimpleNamespace(issuer_id=issuer, **value)
+                                       for value in values]
+            self.module.OidcResourceUserMapping._check_mapping(issuer.user_mapping_ids)
+        check([good])
+        for rows in ([good, dict(good)], [dict(good, sequence=0)],
+                     [dict(good, active=1)], [dict(good, jwt_key='bad-key')],
+                     [dict(good, field_user='invalid')], [dict(good, active=False)],
+                     [dict(good, sequence=i) for i in range(1, 22)]):
             with self.subTest(rows=rows):
                 with self.assertRaises(self.module.ValidationError):
-                    self.module._validate_mapping_rows(rows)
+                    check(rows)
+        check([dict(good, active=False)], mode='fixed_user')
+
+    def test_mapping_constraint_does_not_depend_on_retired_helper(self):
+        issuer = types.SimpleNamespace(resolver_mode='mapping')
+        row = types.SimpleNamespace(issuer_id=issuer, sequence=1, field_user='login',
+                                    jwt_key='sub', active=True)
+        issuer.user_mapping_ids = [row]
+        self.assertFalse(hasattr(self.module, '_validate_mapping_rows'))
+        self.module.OidcResourceUserMapping._check_mapping([row])
 
     def test_mapping_candidate_returns_unique_first_match(self):
         rows = [types.SimpleNamespace(sequence=2, field_user='login', jwt_key='email', active=True),

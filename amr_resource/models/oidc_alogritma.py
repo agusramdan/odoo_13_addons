@@ -29,6 +29,28 @@ class OidcAlgorithm(models.Model):
 
     _sql_constraints = [('algorithm_name_unique', 'unique(name)', 'Algorithm must be unique.')]
 
+    @api.model
+    def _policy_algorithms(self, policy, key_metadata):
+        """Return algorithms supported by code, enabled for issuer and key."""
+        if not isinstance(policy, (list, tuple)) or not isinstance(key_metadata, dict):
+            raise ValidationError('Algorithm policy is invalid.')
+        enabled = set()
+        for row in policy:
+            if (not isinstance(row, (list, tuple)) or len(row) != 2
+                    or not isinstance(row[0], str) or type(row[1]) is not bool
+                    or row[0] not in ALGORITHM_CATALOG):
+                raise ValidationError('Algorithm policy is invalid.')
+            if row[1]:
+                enabled.add(row[0])
+        allowed = {name for name in enabled
+                   if ALGORITHM_CATALOG[name]['support_state'] == 'supported'}
+        key_algorithm = key_metadata.get('alg')
+        if key_algorithm is not None:
+            allowed = {name for name in allowed if name == key_algorithm}
+        if not allowed:
+            raise ValidationError('No configured algorithm is supported by the trusted key.')
+        return frozenset(allowed)
+
     @api.model_create_multi
     def create(self, vals_list):
         expected = ALGORITHM_CATALOG
