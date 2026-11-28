@@ -124,6 +124,8 @@ memory:
 delegation:
   max_iterations: 250
 skills:
+  auto_load:
+    - odoo-sdlc
   creation_nudge_interval: 15
 approvals:
   mode: 'off'

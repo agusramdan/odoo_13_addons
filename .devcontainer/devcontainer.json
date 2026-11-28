@@ -5,10 +5,22 @@
   "workspaceFolder": "/workspace",
   "shutdownAction": "none",
 
+  "remoteUser": "dev",
+  "updateRemoteUserUID": true,
+  // Forward environment variables (LiteLLM / API keys) dari host ke container
+  "remoteEnv": {
+    "OPENAI_API_BASE": "${localEnv:OPENAI_API_BASE}",
+    "OPENAI_API_KEY": "${localEnv:OPENAI_API_KEY}",
+    "PATH": "/home/dev/hermes-agent/.venv/bin:/home/dev/.local/bin:${containerEnv:PATH}"
+  },
+  // Persistensi memori Hermes & akses Docker socket host (jika butuh docker-cli di dalam container)
+  "mounts": [
+    "source=hermes_mem_dev,target=/home/dev/.hermes,type=volume",
+    "source=/var/run/docker.sock,target=/var/run/docker.sock,type=bind"
+  ],
+
   "containerEnv": {
     "DEV_USER": "${localEnv:USER}",
-    "UAT_DB_NAME": "${localEnv:UAT_DB_NAME:-odoo_uat}",
-    "UAT_MAX_RUNS:-3": "${localEnv:UAT_MAX_RUNS:-3}",
     "DEVPOD_WORKSPACE_ID": "${localEnv:DEVPOD_WORKSPACE_ID}",
   },
 
@@ -23,7 +35,8 @@
         "ms-python.python",
         "ms-python.vscode-pylance",
         "redhat.vscode-xml",
-        "eamodio.gitlens"
+        "eamodio.gitlens",
+        "Google.google-antigravity"
       ],
       "settings": {
         "python.defaultInterpreterPath": "/home/dev/hermes-agent/.venv/bin/python"
@@ -32,8 +45,6 @@
   },
 
   "postCreateCommand": "bash .devcontainer/post-create.sh",
-  "postStartCommand": "sudo chmod 666 /var/run/docker.sock 2>/dev/null || true",
+  "postStartCommand": "sudo chmod 666 /var/run/docker.sock 2>/dev/null || true"
 
-  "remoteUser": "dev",
-  "updateRemoteUserUID": true
 }

@@ -10,3 +10,4 @@ cryptography==39.0.2
 sentry-sdk==2.73.0
 cffi==1.15.1
 pycparser==2.21
+pdfrw2==0.5.0

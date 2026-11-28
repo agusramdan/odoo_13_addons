@@ -95,9 +95,7 @@ delegation:
   max_iterations: 250
 skills:
   auto_load:
-    - odoo-unit-test
-    - odoo-integration-test
-    - odoo-browser-test
+    - odoo-unit-test 
   creation_nudge_interval: 15
 approvals:
   mode: 'off'

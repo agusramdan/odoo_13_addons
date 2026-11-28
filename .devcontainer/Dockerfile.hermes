@@ -1,5 +1,7 @@
 FROM python:3.14-slim-bookworm
 
+COPY requirements-hermes.txt /tmp/requirements-hermes.txt
+
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy
@@ -39,20 +41,24 @@ RUN groupadd --gid ${USER_GID} ${USERNAME} \
 RUN mkdir -p /workspace /home/${USERNAME}/.hermes \
     && chown -R ${USER_UID}:${USER_GID} /workspace /home/${USERNAME}/.hermes
 
-# 4. Beralih ke user dev & install Hermes Agent (editable install via uv)
+# 4. Beralih ke user dev & install Hermes Agent + Graphify
 USER ${USERNAME}
+ENV PATH="/home/${USERNAME}/hermes-agent/.venv/bin:/home/${USERNAME}/.local/bin:${PATH}"
 
 RUN git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /home/${USERNAME}/hermes-agent \
     && cd /home/${USERNAME}/hermes-agent \
     && uv venv --python 3.14 .venv \
     && uv pip install --python .venv/bin/python -e . pytest \
+    && uv pip install --no-cache-dir -r /tmp/requirements-hermes.txt \
     && .venv/bin/python -c "import ruamel.yaml, openai, rich, requests, httpx, pytest" \
     && .venv/bin/hermes --version
 
-# Salin konfigurasi 4 agent & skills ke ~/.hermes
-COPY --chown=$USERNAME:$USERNAME hermes/ /home/$USERNAME/.hermes/
+# Install graphifyy milik user 'dev' (terisolasi Python 3.12 agar wheel stabil)
+RUN uv tool install --python 3.14 graphifyy
 
-ENV PATH="/home/${USERNAME}/hermes-agent/.venv/bin:/home/${USERNAME}/.local/bin:${PATH}"
+# Salin konfigurasi kustom Hermes terlebih dahulu, baru daftarkan skill Graphify
+COPY --chown=${USERNAME}:${USERNAME} hermes/ /home/${USERNAME}/.hermes/
+# RUN graphify hermes install || graphify agents install
 
 WORKDIR /workspace
 
