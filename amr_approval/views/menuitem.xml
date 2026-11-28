@@ -1,0 +1,145 @@
+<odoo>
+    <menuitem id="main_approval" name="Approval" sequence="-99" web_icon="amr_approval,static/description/icon.png"
+              groups="base.group_user"
+    />
+    <menuitem id="main_user_approval" name="Approval" parent="main_approval" sequence="10"
+              groups="base.group_user"
+    />
+    <menuitem id="current_user_waiting_approval_menu" name="Waiting Approval" sequence="10"
+              parent="main_user_approval"
+              action="current_user_waiting_approval_action"
+    />
+    <menuitem id="current_user_approved_menu" name="Approved" sequence="20"
+              parent="main_user_approval"
+              action="current_user_approved_action"
+    />
+    <menuitem id="current_user_request_approval_menu" name="Request Approval" sequence="30"
+              parent="main_user_approval"
+              action="current_user_request_approval_action"
+    />
+    <menuitem id="main_management_manager" name="Manager" sequence="20"
+              parent="main_approval"
+              groups="base.user_admin"
+    />
+    <menuitem id="manager_waiting_approval_menu" name="Manager Waiting" sequence="2"
+              parent="main_management_manager"
+              action="view_approval_task_action"
+              groups="base.user_admin"
+    />
+    <menuitem id="manager_approval_instance_menu" name="Approval Instance" sequence="5"
+              parent="main_management_manager"
+              action="action_approval_instance"
+              groups="base.user_admin"
+    />
+    <menuitem id="manager_approved_menu" name="Manager Approved" sequence="10"
+              parent="main_management_manager"
+              action="view_approval_audit_log_action"
+              groups="base.user_admin"
+    />
+    <menuitem id="manager_notification_log_menu" sequence="3"
+              parent="main_management_manager"
+              action="notification_log_action"
+              groups="base.group_system"
+    />
+<!--    <menuitem id="manager_reminder_log_menu" sequence="4"-->
+<!--              parent="main_management_manager"-->
+<!--              action="reminder_log_action"-->
+<!--              groups="base.group_system"-->
+<!--    />-->
+    <menuitem id="base_doa_menu" name="DoA" parent="main_approval" sequence="22" />
+    <menuitem id="menu_user_delegation_rules" name="User Delegation" parent="base_doa_menu"
+              action="action_user_delegation"
+    />
+    <menuitem id="main_management_configuration" name="Configuration" parent="main_approval"
+              sequence="100" groups="base.user_admin"
+    />
+    <menuitem id="menu_approval_document" name="Approval Document" sequence="10" parent="main_management_configuration"
+              action="action_approval_document"  groups="base.user_admin"
+    />
+    <menuitem id="menu_approval_responsible" name="Approval Responsible" sequence="15"
+              action="action_approval_responsible" parent="main_management_configuration"
+    />
+    <menuitem id="menu_approval_template" name="Approval Template" parent="main_management_configuration"
+              action="action_approval_template" sequence="20" groups="base.user_admin"
+    />
+    <menuitem id="menu_approval_template_line" name="Approval Template Lines" parent="main_management_configuration"
+        action="action_approval_template_line" sequence="25"  groups="base.user_admin"
+    />
+    <menuitem id="menu_approval_matrix_rule" name="Approval Matrix" parent="main_management_configuration"
+              action="action_approval_matrix_rule" sequence="30" groups="base.user_admin"
+    />
+    <menuitem id="menu_notification_template" name="Notification Template" parent="main_management_configuration"
+              action="notification_template_action" sequence="35" groups="base.user_admin"
+    />
+    <menuitem id="menu_chatter_template" name="Chatter Template" parent="main_management_configuration"
+              action="chatter_template_action" sequence="40" groups="base.user_admin"
+    />
+    <!-- technical -->
+    <menuitem id="base_parent_menu" name="Approval" sequence="10"
+              parent="base.menu_custom"
+    />
+    <menuitem id="base_config_menu" name="Config" sequence="14"
+              parent="base_parent_menu"
+    />
+    <menuitem id="base_notification_menu" name="Notification" sequence="14"
+              parent="base_parent_menu"
+    />
+    <menuitem id="base_task_approval_menu" name="Task Approval" sequence="16"
+              parent="base_parent_menu"
+    />
+    <menuitem id="notification_template_menu" sequence="1"
+        parent="base_notification_menu"
+        action="notification_template_action"
+    />
+    <menuitem id="notification_log_menu" sequence="10"
+        parent="base_notification_menu"
+        action="notification_log_action"
+    />
+    <menuitem id="base_approval_menu" name="Approval" sequence="16"
+              parent="base_parent_menu"
+    />
+    <menuitem id="approval_document_menu" name="Approval Document" sequence="10"
+              parent="base_config_menu"
+              action="action_approval_document"
+    />
+    <menuitem id="approval_responsible_menu" name="Approval Responsible" sequence="20"
+              parent="base_config_menu"
+              action="action_approval_responsible"
+    />
+    <menuitem id="approval_template_menu" name="Approval Template" sequence="25"
+              parent="base_config_menu"
+              action="action_approval_template"
+    />
+    <menuitem id="approval_template_line_menu" name="Approval Template Lines" sequence="26"
+              parent="base_config_menu"
+              action="action_approval_template_line"
+    />
+    <menuitem id="approval_matrix_rule" name="Approval Matrix" sequence="29"
+              parent="base_config_menu"
+              action="action_approval_matrix_rule"
+              groups="base.user_admin"
+    />
+    <menuitem id="approval_instance_menu" name="Approval Instance" sequence="30"
+              parent="base_task_approval_menu"
+              action="action_approval_instance"
+    />
+    <menuitem id="approval_manager_waiting_approval_menu" name="Manager Waiting" sequence="40"
+              parent="base_task_approval_menu"
+              action="view_approval_task_action"
+    />
+    <menuitem id="approval_manager_approved_menu" name="Manager Approved" sequence="50"
+              parent="base_task_approval_menu"
+              action="view_approval_audit_log_action"
+    />
+    <menuitem id="approval_task_assignment_history_menu" name="Task Assignment" sequence="50"
+              parent="base_task_approval_menu"
+              action="approval_task_assignment_history_action"
+    />
+    <menuitem id="approval_matrix_rule" name="Approval Matrix" sequence="21"
+              action="action_approval_matrix_rule"  groups="base.user_admin"
+              parent="base_task_approval_menu"
+    />
+    <menuitem id="base_doa_menu" name="DoA" sequence="22"
+              parent="base_parent_menu"
+    />
+</odoo>
