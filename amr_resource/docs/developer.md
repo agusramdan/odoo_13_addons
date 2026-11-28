@@ -30,7 +30,6 @@ Pilihan `get_user_match` berlabel **Default**, tanpa default/preselection otomat
 | API | Kontrak |
 |---|---|
 | `get_issuer`, `get_audience`, `get_audiences` | Registry aktif pada company efektif; tanpa selector harus tepat satu profil yang sesuai. Tidak fallback ke `web.base.url`. |
-| `get_oidc_config(issuer)` | Mapping endpoint dari registry; namanya dipertahankan tetapi tidak melakukan Discovery. |
 | `get_jwks_data(issuer)` | JWKS endpoint registry dengan transport terbatas; tidak memakai PyJWKClient/cachenya. |
 | `generate_token`, `encode` | Endpoint statis dan credential reference profil; generate mengembalikan JSON, encode scalar access_token. Alias issuer yang konflik/caller credential ditolak. |
 | `validate`, `decode`, `get_validate_user` | Claims terverifikasi dengan provenance internal; signature public dipertahankan. HS/ID token ditolak, bukan introspection fallback. |
@@ -40,9 +39,15 @@ Pilihan `get_user_match` berlabel **Default**, tanpa default/preselection otomat
 
 Sumber: `models/helper.py:44-317`; `models/res_users.py:45-52`; `models/res_users.py:76-90`.
 
+### Migrasi API Discovery issuer
+
+`oidc.issuer.register.get_openid_configuration()` telah dihapus: sebelumnya method ini mengambil dan mengembalikan seluruh JSON metadata secara langsung. Ini perubahan API yang tidak kompatibel; `action_discover_endpoints()` bukan pengganti drop-in karena menulis endpoint terpilih dan mengembalikan `True`, bukan metadata. `get_openid_configuration_default()` hanya membentuk URL, bukan mengambil atau memvalidasi metadata. Inventarisasi caller eksternal dan addon kustom sebelum upgrade; pencarian repository ini tidak menjamin tidak ada caller di deployment.
+
+Untuk mengisi endpoint, trust admin harus menyimpan issuer draft lalu menjalankan `action_discover_endpoints()` secara manual dengan hak tulis dan record rule yang berlaku. Action mengunci record, memeriksa issuer tetap draft dan tidak berubah, mencocokkan issuer metadata secara exact, serta memvalidasi endpoint yang tersedia sebelum menulis `jwks_uri`, `token_endpoint`, dan `introspection_endpoint`. Field metadata lain tidak dikembalikan atau disimpan. Untuk konsumsi runtime, gunakan endpoint registry yang telah ditinjau; validasi token tidak menjalankan Discovery. Caller yang memerlukan seluruh metadata harus didesain ulang secara terpisah; jangan memulihkan fetch lama tanpa guard atau menjalankan Discovery otomatis dari validasi token. Uji perubahan caller dan rollback pada lingkungan disposable sebelum rollout.
+
 ## 5. Transport, key dan credential
 
-HTTPS port 443, TLS verification dan hostname check aktif; tanpa userinfo, redirect, proxy environment atau retry. Semua hasil DNS harus public; address dipin pada socket saat connect agar tidak resolve ulang ke alamat lain. Connect 3 s, read 5 s, deadline total 8 s; response maksimum 1 MiB. Berlaku pada token, introspection dan JWKS. Tidak ada Discovery, HTTP loopback lokal, addon token/metadata/JWKS cache, maupun PyJWKClient. `transport.py:212-257`; `transport.py:85-125`; `transport.py:163-185`
+HTTPS port 443, TLS verification dan hostname check aktif; tanpa userinfo, redirect, proxy environment atau retry. Semua hasil DNS harus public; address dipin pada socket saat connect agar tidak resolve ulang ke alamat lain. Connect 3 s, read 5 s, deadline total 8 s; response maksimum 1 MiB. Berlaku pada token, introspection, JWKS dan Discovery manual. Tidak ada Discovery otomatis, HTTP loopback lokal, addon token/metadata/JWKS cache, maupun PyJWKClient. `transport.py:212-257`; `transport.py:85-125`; `transport.py:163-185`
 
 `credential_ref` adalah **nama key** `ir.config_parameter` yang menunjuk client secret; bukan secret literal. Basic credential hanya dibentuk setelah trusted lookup. `local_key_ref` menunjuk parameter protected berisi RSA public PEM; bukan URL, path private-key atau PEM inline. Nilai computed `local_public_key` read-only untuk kompatibilitas internal/validasi konfigurasi; tidak boleh ditulis melalui ORM/RPC/default context. Token validation membaca parameter key secara langsung pada tiap panggilan, sehingga rotasi key tidak memakai nilai computed/cached lama. Batasi akses konfigurasi core ke administrator yang ditunjuk; addon tidak menambahkan secret field biasa. Jangan menaruh private key, token atau secret di source/log. `models/helper.py:118-126`; `models/helper.py:109-116`; `models/trust_registry.py:262-268`; `models/trust_registry.py:270-280`
 

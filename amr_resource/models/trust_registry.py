@@ -16,12 +16,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
 from urllib.parse import quote_plus, urlsplit
-from odoo import api, fields, models, SUPERUSER_ID
+from odoo import api, fields, models, SUPERUSER_ID, _
 from odoo.http import request
 from odoo.exceptions import AccessError, ValidationError
 from werkzeug.exceptions import Unauthorized
 
-from ..transport import fetch_json
+from ..transport import fetch_json, preflight_endpoint, TransportError
 from .oidc_alogritma import ALGORITHM_CATALOG
 
 _logger = logging.getLogger(__name__)
@@ -54,28 +54,6 @@ class _VerifiedClaims(dict):
         self._request = request._get_current_object()
         self._generation = getattr(self._request, '_trust_generation', 0)
         self._snapshot = json.dumps(claims, sort_keys=True, allow_nan=False)
-
-def _policy_algorithms(policy, key_metadata):
-    """Return only algorithms supported by code, enabled for issuer and key."""
-    if not isinstance(policy, (list, tuple)) or not isinstance(key_metadata, dict):
-        raise ValidationError('Algorithm policy is invalid.')
-    enabled = set()
-    for row in policy:
-        if (not isinstance(row, (list, tuple)) or len(row) != 2
-                or not isinstance(row[0], str) or type(row[1]) is not bool
-                or row[0] not in ALGORITHM_CATALOG):
-            raise ValidationError('Algorithm policy is invalid.')
-        if row[1]:
-            enabled.add(row[0])
-    allowed = {name for name in enabled
-               if ALGORITHM_CATALOG[name]['support_state'] == 'supported'}
-    key_algorithm = key_metadata.get('alg')
-    if key_algorithm is not None:
-        allowed = {name for name in allowed if name == key_algorithm}
-    if not allowed:
-        raise ValidationError('No configured algorithm is supported by the trusted key.')
-    return frozenset(allowed)
-
 
 def _exact_string(value):
     return isinstance(value, str) and bool(value) and not any(
@@ -118,27 +96,6 @@ def _validate_mapping_claim(key, value):
     return value
 
 
-def _validate_mapping_rows(rows):
-    """Validate the bounded, literal mapping schema shared by model and resolver."""
-    if not isinstance(rows, (list, tuple)):
-        raise ValidationError('Mapping configuration is invalid.')
-    sequences = set()
-    active = 0
-    for row in rows:
-        if (not isinstance(row, dict) or set(row) !=
-                {'sequence', 'field_user', 'jwt_key', 'active'}
-                or type(row['sequence']) is not int or row['sequence'] <= 0
-                or row['field_user'] not in ('login', 'partner_id.email')
-                or type(row['active']) is not bool or row['sequence'] in sequences):
-            raise ValidationError('Mapping configuration is invalid.')
-        _validate_mapping_claim(row['jwt_key'], 'valid')
-        sequences.add(row['sequence'])
-        active += int(row['active'])
-    if active > 20:
-        raise ValidationError('Mapping configuration is invalid.')
-    return True
-
-
 class OidcResourceIssuer(models.Model):
     _name = 'oidc.issuer.register'
     _description = 'Resource Token Issuer'
@@ -157,7 +114,10 @@ class OidcResourceIssuer(models.Model):
     token_endpoint = fields.Char()
     introspection_endpoint = fields.Char()
     client_id = fields.Char(required=True)
-    azp = fields.Char()
+    azp = fields.Char("Authorized Party", help=(
+        "Expected exact value of the token's azp claim. This does not verify "
+        "the request origin. A missing claim is allowed only when "
+        "Allow Missing Azp is enabled."))
     allow_missing_azp = fields.Boolean(default=False)
     credential_source = fields.Selection(
         [
@@ -211,6 +171,50 @@ class OidcResourceIssuer(models.Model):
     def _check_draft_state(self):
         if self.filtered(lambda issuer: issuer.state != 'draft'):
             raise ValidationError('Only Draft State can Edit')
+
+    def action_discover_endpoints(self):
+        self.ensure_one()
+        if not self._registry_role(TRUST_GROUP):
+            raise AccessError(_('Registry access denied.'))
+        self.check_access_rights('write')
+        self.check_access_rule('write')
+        if not self.id:
+            raise ValidationError(_('Discovery requires a saved draft issuer.'))
+        # Keep the authorized issuer in draft throughout the network request.
+        self.env.cr.execute('SELECT id FROM oidc_issuer_register WHERE id = %s FOR UPDATE', (self.id,))
+        if not self.env.cr.fetchone():
+            raise ValidationError(_('Discovery requires a saved draft issuer.'))
+        self.invalidate_cache(['state', 'issuer', 'active'])
+        self.check_access_rule('write')
+        if not self.id or self.state != 'draft' or not self.active:
+            raise ValidationError(_('Discovery requires a saved draft issuer.'))
+        original_issuer = self.issuer
+        try:
+            issuer = original_issuer[:-1] if original_issuer.endswith('/') else original_issuer
+            result = fetch_json(issuer + '/.well-known/openid-configuration')
+        except TransportError:
+            raise ValidationError(_('Discovery failed.')) from None
+        if not isinstance(result, dict) or result.get('issuer') != original_issuer:
+            raise ValidationError(_('Discovery response is invalid.'))
+        values, invalid = {}, []
+        for name in ('jwks_uri', 'token_endpoint', 'introspection_endpoint'):
+            value = result.get(name)
+            if value is not None:
+                try:
+                    preflight_endpoint(value)
+                except TransportError:
+                    invalid.append(name)
+                else:
+                    values[name] = value
+        if invalid:
+            raise ValidationError(_('Invalid discovery endpoints: %s') % ', '.join(invalid))
+        self.invalidate_cache(['state', 'issuer', 'active'])
+        self.check_access_rule('write')
+        if not self.active or self.state != 'draft' or self.issuer != original_issuer:
+            raise ValidationError(_('Discovery requires an unchanged draft issuer.'))
+        if values:
+            self.write(values)
+        return True
 
     def action_set_state(self, target):
         if not self._registry_role(TRUST_GROUP):
@@ -292,14 +296,9 @@ class OidcResourceIssuer(models.Model):
                 if ALGORITHM_CATALOG[row['name']]['support_state'] != 'supported':
                     raise ValidationError('Snapshot enables an unsupported algorithm.')
                 enabled.add(row['name'])
-        if payload.get('mvp_enabled') and not enabled:
-            raise ValidationError('MVP snapshot requires a supported enabled algorithm.')
+        if payload.get('token_profile') == 'jwt' and not enabled:
+            raise ValidationError('JWT snapshot requires a supported enabled algorithm.')
 
-    def _verification_algorithms(self, key_metadata):
-        self.ensure_one()
-        policy = [(row.algorithm_id.name, row.enabled) for row in self.algorithm_policy_ids]
-        return _policy_algorithms(policy, key_metadata)
-    
     @api.model
     def _lookup_default(self):
         """Select a unique highest-priority active production opaque issuer."""
@@ -375,15 +374,12 @@ class OidcResourceIssuer(models.Model):
         return fetch_json(self.introspection_endpoint, data={'token': token, 'client_id': self.client_id})
 
     def support_algorithm(self, alg):
-        if any(getattr(getattr(policy, 'algorithm_id', None), 'name', None) != 'RS256'
-               for policy in getattr(self, 'algorithm_policy_ids', ())):
+        try:
+            self.ensure_one()
+            policy = [(row.algorithm_id.name, row.enabled) for row in self.algorithm_policy_ids]
+            return alg in self.env['oidc.algorithm']._policy_algorithms(policy, {})
+        except ValidationError:
             return False
-        enabled_algorithms = (self._verification_algorithms({})
-                              if getattr(self, 'mvp_enabled', False) else frozenset(['RS256']))
-        if alg not in enabled_algorithms:
-            return False
-
-        return True
 
     def claims(self, claims, opaque=False, require_jti=True):
         import time
@@ -686,12 +682,6 @@ class OidcResourceIssuer(models.Model):
     def get_openid_configuration_default(self):
         return self.issuer + '/.well-known/openid-configuration'
     
-    def get_openid_configuration(self):
-        profile = self
-        openid_configuration_url = profile.issuer + '/.well-known/openid-configuration'
-        result = fetch_json(openid_configuration_url)
-        return result
-    
 def _check_parent_issuers_draft(records, issuer_field='issuer_id'):
     records.mapped(issuer_field)._check_draft_state()
     _invalidate_request_policy()
@@ -744,17 +734,11 @@ class OidcPolicySnapshot(models.Model):
         return True
 
 
-class AmrResourceAudience(models.Model):
+class OidcResourceAudience(models.Model):
     _name = 'oidc.issuer.register.audience'
     _description = 'Resource Issuer Audience'
     #_inherit = 'amr.resource.registry.access'
     _rec_name = 'value'
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        self.env['oidc.issuer.register'].browse([v['issuer_id'] for v in vals_list if v.get('issuer_id')])._check_draft_state()
-        _invalidate_request_policy()
-        return super(AmrResourceAudience, self).create(vals_list)
 
     value = fields.Char(required=True)
     issuer_id = fields.Many2one('oidc.issuer.register', required=True, ondelete='cascade', index=True)
@@ -766,12 +750,19 @@ class AmrResourceAudience(models.Model):
             if not _exact_string(record.value):
                 raise ValidationError('An exact nonempty audience is required.')
 
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self.env['oidc.issuer.register'].browse([v['issuer_id'] for v in vals_list if v.get('issuer_id')])._check_draft_state()
+        _invalidate_request_policy()
+        return super(OidcResourceAudience, self).create(vals_list)
+
     def write(self, values):
         _check_parent_issuers_draft(self)
         if values.get('issuer_id'):
             self.env['oidc.issuer.register'].browse(values['issuer_id'])._check_draft_state()
         parents = self.mapped('issuer_id') if 'issuer_id' in values else self.env['oidc.issuer.register']
-        result = super(AmrResourceAudience, self).write(values)
+        result = super(OidcResourceAudience, self).write(values)
         if parents.exists().filtered(lambda record: not record.audience_ids):
             raise ValidationError('At least one audience is required.')
         return result
@@ -779,34 +770,17 @@ class AmrResourceAudience(models.Model):
     def unlink(self):
         _check_parent_issuers_draft(self)
         parents = self.mapped('issuer_id')
-        result = super(AmrResourceAudience, self).unlink()
+        result = super(OidcResourceAudience, self).unlink()
         if parents.exists().filtered(lambda record: not record.audience_ids):
             raise ValidationError('At least one audience is required.')
         return result
 
 
-class AmrResourceBinding(models.Model):
+class OidcResourceBinding(models.Model):
     _name = 'oidc.issuer.subject'
     _description = 'Resource Issuer Subject Binding'
     #_inherit = 'amr.resource.registry.access'
     _rec_name = 'sub'
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        issuers = self.env['oidc.issuer.register'].browse([v['issuer_id'] for v in vals_list if v.get('issuer_id')])
-        issuers._check_draft_state()
-        _invalidate_request_policy()
-        return super(AmrResourceBinding, self).create(vals_list)
-
-    def write(self, values):
-        _check_parent_issuers_draft(self)
-        if values.get('issuer_id'):
-            self.env['oidc.issuer.register'].browse(values['issuer_id'])._check_draft_state()
-        return super(AmrResourceBinding, self).write(values)
-
-    def unlink(self):
-        _check_parent_issuers_draft(self)
-        return super(AmrResourceBinding, self).unlink()
 
     sub = fields.Char(required=True)
     issuer_id = fields.Many2one('oidc.issuer.register', required=True, ondelete='cascade', index=True)
@@ -824,21 +798,29 @@ class AmrResourceBinding(models.Model):
                 raise ValidationError('Binding requires an active eligible internal user.')
 
 
-class AmrResourceUserMapping(models.Model):
+    @api.model_create_multi
+    def create(self, vals_list):
+        issuers = self.env['oidc.issuer.register'].browse([v['issuer_id'] for v in vals_list if v.get('issuer_id')])
+        issuers._check_draft_state()
+        _invalidate_request_policy()
+        return super(OidcResourceBinding, self).create(vals_list)
+
+    def write(self, values):
+        _check_parent_issuers_draft(self)
+        if values.get('issuer_id'):
+            self.env['oidc.issuer.register'].browse(values['issuer_id'])._check_draft_state()
+        return super(OidcResourceBinding, self).write(values)
+
+    def unlink(self):
+        _check_parent_issuers_draft(self)
+        return super(OidcResourceBinding, self).unlink()
+
+
+class OidcResourceUserMapping(models.Model):
     _name = 'oidc.issuer.user.mapping'
     #_inherit = 'amr.resource.registry.access'
     _description = 'Issuer User Claim Mapping'
     _rec_name = 'jwt_key'
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        self.env['oidc.issuer.register'].browse([v['issuer_id'] for v in vals_list if v.get('issuer_id')])._check_draft_state()
-        _invalidate_request_policy()
-        return super(AmrResourceUserMapping, self).create(vals_list)
-
-    def unlink(self):
-        _check_parent_issuers_draft(self)
-        return super(AmrResourceUserMapping, self).unlink()
 
     issuer_id = fields.Many2one('oidc.issuer.register', required=True, ondelete='cascade', index=True)
     sequence = fields.Integer(required=True, default=10)
@@ -853,15 +835,34 @@ class AmrResourceUserMapping(models.Model):
          'Mapping sequence must be unique per issuer.'),
     ]
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        self.env['oidc.issuer.register'].browse([v['issuer_id'] for v in vals_list if v.get('issuer_id')])._check_draft_state()
+        _invalidate_request_policy()
+        return super(OidcResourceUserMapping, self).create(vals_list)
+
+    def unlink(self):
+        _check_parent_issuers_draft(self)
+        return super(OidcResourceUserMapping, self).unlink()
+
     @api.constrains('sequence', 'active', 'field_user', 'jwt_key', 'issuer_id')
     def _check_mapping(self):
         for row in self:
             _validate_mapping_claim(row.jwt_key, 'schema-check')
             if row.field_user not in ('login', 'partner_id.email'):
                 raise ValidationError('Mapping user field is invalid.')
-            _validate_mapping_rows([dict(sequence=item.sequence, field_user=item.field_user,
-                                         jwt_key=item.jwt_key, active=item.active)
-                                    for item in row.issuer_id.user_mapping_ids])
+            sequences = set()
+            active = 0
+            for item in row.issuer_id.user_mapping_ids:
+                if (type(item.sequence) is not int or item.sequence <= 0
+                        or item.field_user not in ('login', 'partner_id.email')
+                        or type(item.active) is not bool or item.sequence in sequences):
+                    raise ValidationError('Mapping configuration is invalid.')
+                _validate_mapping_claim(item.jwt_key, 'valid')
+                sequences.add(item.sequence)
+                active += int(item.active)
+            if active > 20:
+                raise ValidationError('Mapping configuration is invalid.')
             if (row.issuer_id.resolver_mode == 'mapping' and
                     not any(item.active for item in row.issuer_id.user_mapping_ids)):
                 raise ValidationError('Mapping resolver requires an active mapping.')
@@ -870,7 +871,7 @@ class AmrResourceUserMapping(models.Model):
         _check_parent_issuers_draft(self)
         if 'issuer_id' in values:
             raise ValidationError('Mappings cannot be moved to another issuer.')
-        return super(AmrResourceUserMapping, self).write(values)
+        return super(OidcResourceUserMapping, self).write(values)
 
 
 class OidcIssuerAlgorithmPolicy(models.Model):
@@ -878,6 +879,21 @@ class OidcIssuerAlgorithmPolicy(models.Model):
     #_inherit = 'amr.resource.registry.access'
     _description = 'Issuer Enabled OIDC Algorithm Policy'
     _rec_name = 'algorithm_id'
+
+    issuer_id = fields.Many2one('oidc.issuer.register', required=True, ondelete='cascade', index=True)
+    algorithm_id = fields.Many2one('oidc.algorithm', required=True, ondelete='restrict')
+    enabled = fields.Boolean(default=False)
+
+    _sql_constraints = [('issuer_algorithm_unique', 'unique(issuer_id, algorithm_id)',
+                         'Algorithm policy must be unique per issuer.')]
+
+    @api.constrains('issuer_id', 'algorithm_id', 'enabled')
+    def _check_supported_policy(self):
+        for policy in self:
+            if policy.algorithm_id.name not in ALGORITHM_CATALOG:
+                raise ValidationError('Algorithm is not supported by this build.')
+            if policy.enabled and policy.algorithm_id.support_state != 'supported':
+                raise ValidationError('Algorithm is not enabled for runtime support.')
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -895,18 +911,3 @@ class OidcIssuerAlgorithmPolicy(models.Model):
     def unlink(self):
         _check_parent_issuers_draft(self)
         return super(OidcIssuerAlgorithmPolicy, self).unlink()
-
-    issuer_id = fields.Many2one('oidc.issuer.register', required=True, ondelete='cascade', index=True)
-    algorithm_id = fields.Many2one('oidc.algorithm', required=True, ondelete='restrict')
-    enabled = fields.Boolean(default=False)
-
-    _sql_constraints = [('issuer_algorithm_unique', 'unique(issuer_id, algorithm_id)',
-                         'Algorithm policy must be unique per issuer.')]
-
-    @api.constrains('issuer_id', 'algorithm_id', 'enabled')
-    def _check_supported_policy(self):
-        for policy in self:
-            if policy.algorithm_id.name not in ALGORITHM_CATALOG:
-                raise ValidationError('Algorithm is not supported by this build.')
-            if policy.enabled and policy.algorithm_id.support_state != 'supported':
-                raise ValidationError('Algorithm is not enabled for runtime support.')

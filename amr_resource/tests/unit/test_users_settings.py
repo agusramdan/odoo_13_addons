@@ -139,10 +139,8 @@ class TestSettings(unittest.TestCase):
         settings.env.ref.assert_called_once_with('amr_resource.action_resource_issuers')
         settings.env.ref.reset_mock()
         registry._registry_role.return_value = False
-        with odoo_modules():
-            from odoo.exceptions import AccessError
-            with self.assertRaises(AccessError):
-                settings.action_open_resource_issuers()
+        with self.assertRaises(self.module.AccessError):
+            settings.action_open_resource_issuers()
         settings.env.ref.assert_not_called()
         registry.check_access_rights.side_effect = ValueError('denied')
         registry._registry_role.reset_mock()

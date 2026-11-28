@@ -25,6 +25,7 @@ def load_registry():
     with odoo_modules():
         import odoo
         odoo.SUPERUSER_ID = 1
+        odoo._ = lambda text: text
         with patch.dict(sys.modules, dict(packages, **{
                 'amr_resource.models.helper': helper,
                 'amr_resource.models.trust_registry': module})):
@@ -54,8 +55,8 @@ class TestChildGuards(unittest.TestCase):
                 return self
 
         base = m.OidcResourceIssuer.__mro__[1]
-        for child_cls in (m.AmrResourceAudience, m.AmrResourceBinding,
-                          m.AmrResourceUserMapping, m.OidcIssuerAlgorithmPolicy):
+        for child_cls in (m.OidcResourceAudience, m.OidcResourceBinding,
+                          m.OidcResourceUserMapping, m.OidcIssuerAlgorithmPolicy):
             for states in (('draft',), ('production',), ('disable',), ('draft', 'production')):
                 for operation in ('write', 'unlink'):
                     with self.subTest(model=child_cls.__name__, states=states, operation=operation):

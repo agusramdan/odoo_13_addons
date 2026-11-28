@@ -13,6 +13,26 @@
                 </tree>
             </field>
         </record>
+        <record id="view_supported_algorithm_tree" model="ir.ui.view">
+            <field name="name">oidc.algorithm.supported.tree</field>
+            <field name="model">oidc.algorithm</field>
+            <field name="arch" type="xml">
+                <tree string="Supported Algorithms" create="false" edit="false" delete="false">
+                    <field name="name"/>
+                    <field name="key_family"/>
+                    <field name="min_key_bits"/>
+                    <field name="purpose"/>
+                </tree>
+            </field>
+        </record>
+        <record id="action_supported_algorithms" model="ir.actions.act_window">
+            <field name="name">Supported Algorithms</field>
+            <field name="res_model">oidc.algorithm</field>
+            <field name="view_mode">tree</field>
+            <field name="view_id" ref="view_supported_algorithm_tree"/>
+            <field name="domain">[('support_state', '=', 'supported')]</field>
+            <field name="groups_id" eval="[(6, 0, [ref('group_oidc_trust_admin')])]"/>
+        </record>
         <record id="view_resource_issuer_form" model="ir.ui.view">
             <field name="name">oidc.issuer.register.form</field>
             <field name="model">oidc.issuer.register</field>
@@ -42,6 +62,7 @@
                         </group>
                         <notebook>
                             <page string="Static endpoints">
+                                <button name="action_discover_endpoints" type="object" string="Discover Endpoints" groups="amr_resource.group_oidc_trust_admin" attrs="{'invisible': ['|', ('active', '=', False), ('state', '!=', 'draft')]}"/>
                                 <group string="Static Endpoints" >
                                     <field name="jwks_uri" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
                                     <field name="token_endpoint" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
@@ -75,6 +96,7 @@
                                 </field>
                             </page>
                             <page string="Algorithm Policy" groups="amr_resource.group_oidc_trust_admin">
+                                <button name="%(action_supported_algorithms)d" type="action" string="Supported Algorithms"/>
                                 <field name="algorithm_policy_ids" groups="amr_resource.group_oidc_trust_admin" attrs="{'readonly': [('state', '!=', 'draft')]}" >
                                     <tree editable="bottom" create="true" delete="true">
                                         <field name="algorithm_id"/>
