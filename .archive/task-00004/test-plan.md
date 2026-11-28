@@ -1,0 +1,35 @@
+# Rencana pengujian: setup endpoint OIDC
+
+- ID lingkungan/tugas: `service` (`DEVPOD_WORKSPACE_ID`).
+- Sumber yang disetujui: `.runtime/intent.md`, `.runtime/spec.md`, `.runtime/plan.md`, `.runtime/acceptance-criteria.md`. Nomor AC di bawah merujuk dokumen terakhir; rencana ini tidak mengubah kriterianya.
+- Status: **rencana, bukan hasil pengujian**. Semua skenario belum dibuktikan oleh dokumen ini; catat hasil aktual saat verification.
+
+## Lingkungan dan persiapan
+
+Tester menyiapkan Odoo 13 Community dan PostgreSQL terisolasi menggunakan Docker/Compose, database uji terpisah, addon `amr_resource`, serta browser yang didukung `HttpCase.browser_js`. Catat versi/image, konfigurasi, commit, database uji dan perintah aktual. Jangan gunakan kredensial atau jaringan produksi; gunakan fixture sintetis dan respons discovery terkendali. Pastikan fixture DNS publik/privat dan error transport dikendalikan; mock pada titik pemakaian untuk uji aksi, tetapi uji validasi transport secara terpisah agar mock tidak dianggap bukti validasi jaringan. Jangan menambah dependensi Python eksternal untuk fitur.
+
+Siapkan pengguna trust admin dan pengguna tanpa grup dengan ACL yang cukup untuk mencapai guard aksi, issuer draft tersimpan dengan tiga endpoint lama berbeda, variasi profil `jwt`/`opaque`, state non-draft, serta draft arsip. Pertahankan ACL dan record rule; jangan gunakan `sudo` untuk melewati akses dalam aksi. Rekam nilai sebelum dan sesudah, panggilan transport, pesan yang disanitasi, serta bukti browser tanpa rahasia.
+
+## Matriks wajib UAT dan otomasi
+
+Untuk setiap skenario, tester membuat atau melengkapi uji Python integrasi Odoo dan uji browser yang relevan; UAT mencatat hasil yang benar-benar diamati. Referensi pola: `amr_resource/tests/integration/test_discovery.py`, `test_lifecycle.py`, `test_runtime_policy.py`; browser `amr_resource/tests/browser/test_browser.py` menggunakan `HttpCase`, `@tagged('post_install', '-at_install')`, `browser_js`; unit `amr_resource/tests/unit/test_discovery.py`, `test_transport.py`, `test_trust_state.py`. Pastikan tes terdaftar pada `tests/__init__.py` dan subpaket sesuai konvensi. Unit terisolasi tidak menggantikan integrasi Odoo atau browser.
+
+| AC | Skenario dan hasil yang diharapkan | Verifikasi |
+|---|---|---|
+| 1 | Trust admin menjalankan discovery pada draft tersimpan dengan tiga endpoint lama. Objek dengan issuer identik dan tiga endpoint HTTPS publik port 443 baru mengganti ketiganya. Ulangi issuer dengan path dan trailing slash; periksa URL discovery sesuai OIDC Discovery 1.0. | Integrasi: asersi URL, ketiga nilai tersimpan; browser/UAT: tekan tombol dan periksa nilai tersimpan setelah memuat ulang. |
+| 2 | Kembalikan `jwks_uri` baru valid, `token_endpoint` hilang, `introspection_endpoint` null; hanya `jwks_uri` berubah. Ulangi untuk `jwt` dan `opaque`, tanpa mewajibkan endpoint tambahan. | Integrasi: asersi tiga nilai untuk kedua profil; UAT: amati hasil pada form. |
+| 3 | Tombol dan katalog hanya terlihat trust admin; tombol tidak tersedia pada non-draft. Panggilan langsung oleh non-admin dan trust admin pada non-draft ditolak sebelum request maupun write. | Browser: pengguna kedua grup dan state berbeda; integrasi: akses langsung, spy request/write dan nilai lama. Jangan klaim enforcement umum RPC/ORM. |
+| 4 | Draft arsip tersimpan menerima discovery valid. Pada record baru dan form dengan perubahan belum disimpan, periksa perilaku simpan form standar Odoo sebelum aksi; discovery hanya bekerja pada record tersimpan. | Integrasi: draft arsip; browser/UAT: form baru dan form dirty, amati penyimpanan dan hasil setelah reload. |
+| 5 | Untuk masing-masing field `jwks_uri`, `token_endpoint`, `introspection_endpoint`, uji HTTP, port bukan 443, DNS privat, loopback, dan campuran publik-privat, dengan endpoint lain valid. Semua hasil ditolak dan tiga nilai lama tetap. Uji beberapa field invalid sekaligus: pesan menyebut semua nama field ditolak tanpa URL atau detail internal/jaringan. | Integrasi: matriks tiap field/jenis dan asersi atomis/pesan; unit transport: DNS dan validasi tujuan; browser/UAT: pesan aman dan nilai tetap. |
+| 6 | Respons bukan objek, issuer hilang, issuer berbeda satu karakter, redirect, timeout, respons terlalu besar dan error jaringan masing-masing menolak seluruh hasil; pesan aman dan nilai lama tetap. | Integrasi: injeksi tiap respons/error, asersi atomis dan sanitasi; unit transport: redirect, timeout, batas ukuran dan error; browser/UAT: tampilkan kegagalan aman. |
+| 7 | Discovery memakai `amr_resource.transport.fetch_json`, GET tanpa body, authorization atau kredensial, tanpa redirect/proxy. Setiap endpoint tersimpan lolos preflight HTTPS publik port 443 termasuk DNS; validasi transport diulangi pada koneksi berikutnya. | Unit transport: periksa metode, header/body, redirect/proxy, DNS dan validasi saat koneksi berikutnya; integrasi: spy `fetch_json` dan validasi setiap endpoint non-null sebelum write. |
+| 8 | Trust admin melihat katalog lokal read-only berisi RS256; algoritma tidak didukung tidak ditampilkan dapat dipakai. Discovery tidak menyimpan metadata tambahan atau mengubah/mengaktifkan policy; policy dan metadata kunci tetap membatasi verifikasi. | Browser/UAT: buka katalog, uji read-only dan visibilitas; integrasi: bandingkan policy/metadata sebelum-sesudah dan uji pembatasan verifikasi. |
+| 9 | Verifikasi token runtime tidak memicu discovery; perubahan hanya `amr_resource`, kompatibel Odoo 13 Community tanpa dependensi Python eksternal baru. | Integrasi: jalankan verifikasi token dengan spy discovery yang harus tidak dipanggil; periksa diff dan manifest/dependensi; catat versi Odoo lingkungan. |
+
+## Pelaksanaan dan keputusan
+
+1. Jalankan unit terkait dengan runner terisolasi proyek pada interpreter yang dipersyaratkan; catat perintah, versi dan hasil. Unit bermock tidak membuktikan ORM, transaksi, ACL, routing atau browser.
+2. Jalankan seluruh integrasi Python terkait pada Odoo dan database terisolasi, termasuk regresi policy/transport. Catat jumlah terkumpul, lulus, gagal, skip dan bukti per AC; jangan menyamakan kegagalan setup dengan hasil tes.
+3. Jalankan tes browser otomatis **wajib** pada Odoo yang sama dengan browser tersedia, termasuk visibilitas grup/state, discovery sukses/gagal, katalog read-only, form baru dan dirty. Rekam hasil aktual dan bukti; browser tidak digantikan tes Python atau inspeksi XML.
+4. Jalankan UAT terhadap AC 1–9, dengan bukti per skenario dan rujukan hasil integrasi/browser. Catat lingkungan, perintah, hasil aktual, kegagalan, keterbatasan dan keputusan Owner pada issue/tugas; sanitasi rahasia dan detail jaringan.
+5. Pertahankan status aktual `PASS`, `FAIL` atau `NOT RUN` per kasus. `ACCEPT` hanya jika semua integrasi wajib lulus dan verification selesai. Deviasi gagal/belum dijalankan hanya dapat diterima lewat keputusan eksplisit Owner `ACCEPTED_WITH_WAIVER`: catat setiap item, status aktual, alasan, cakupan dan Feature task tindak lanjut terpisah. Waiver bukan bukti lulus. Catat keputusan UAT dan tautan PR terbuka; PR terbuka bukan merge atau deployment.

@@ -1,0 +1,19 @@
+{
+  "run_id": "568591e700c44adb817df58ecbeb121f",
+  "module": null,
+  "mode": "upgrade",
+  "database": null,
+  "odoo_version": "13",
+  "postgres_version": "10",
+  "trusted_addons": false,
+  "project": null,
+  "git_branch": null,
+  "git_commit": null,
+  "odoo_image_id": "sha256:487514270bff6f4a37cfb7532a2f513cfca7ea4ce996f628c6d9edd4502be2a6",
+  "postgres_image_id": "sha256:b2baf8998630663d21370da06387c950e587071bdd307ee34e661cdcc7442bcc",
+  "addon_archive_id": "sha256:247ed9aaaf0b975c3f5a9ff3d6fba9f9d26c27b4df5e74724c60dcd79d07434c",
+  "baseline_archive_id": "sha256:202880a9d16e6635460cdbee939f973ad2a5c3b4c44caddab5fccf03acbe8c03",
+  "start_timestamp": null,
+  "finish_timestamp": null,
+  "duration_seconds": 13.82
+}

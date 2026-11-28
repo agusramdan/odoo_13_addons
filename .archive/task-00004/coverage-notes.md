@@ -1,0 +1,8 @@
+# Coverage trust registry
+
+- Tes baru: `amr_resource/tests/unit/test_trust_registry_coverage.py`; menguji validasi endpoint, kredensial, pemilihan issuer, introspeksi, provenance klaim, pengguna, binding, mapping dan immutability snapshot. Mock Odoo bukan bukti ORM/integrasi.
+- Runner penuh: `sh .agents/skills/odoo-unit-test/scripts/run_tests_in_docker.sh --coverage --coverage-min 80 --addon amr_resource`.
+- Hasil terakhir: **84 lulus, 3 gagal, 3 warning, exit 1**. Tiga kegagalan pada `test_rsa_algorithms.py` yang sedang dikerjakan paralel: `test_key_metadata_policy_and_claims_rejections`, `test_seed_matches_catalog`, `test_signed_tokens_and_policy`; RS384 belum tersedia di katalog saat run. Suite belum lulus; coverage tidak membuktikan gate hijau.
+- `trust_registry.py`: **670 statements, 105 missed, 84%**. Total: **1172 statements, 174 missed, 85%**. Term-missing trust registry: 182, 186, 257-263, 269, 272, 277, 297, 324, 389, 407, 434-436, 441, 447, 454, 457-458, 460, 465, 476, 478-487, 490, 493, 495, 527-529, 538-539, 543, 555-564, 593-595, 604, 610, 614, 624, 628, 636, 641, 643, 647, 666-667, 719-734, 756-758, 763, 767, 775, 803-806, 811, 840-842, 873, 892-896, 900-903, 908.
+- Pengukuran mencakup seluruh source addon; runner hanya mengecualikan `*/tests/*` dan `*/__pycache__/*`, tanpa perubahan konfigurasi. Termasuk tes algoritma paralel yang belum lulus, sehingga coverage harus diukur ulang setelah implementasinya selesai.
+- Image `unittest:odoo13-python373`: Python 3.7.3, pytest 7.4.4, PyJWT 2.8.0, cryptography 39.0.2, coverage 7.2.7. Runner membangun image dari `.devcontainer/Dockerfile.unittest`. `graphify update .` berhasil. Tidak ada commit.

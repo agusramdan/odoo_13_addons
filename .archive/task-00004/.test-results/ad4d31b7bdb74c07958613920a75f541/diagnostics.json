@@ -1,0 +1,9 @@
+{
+  "classification": "UNKNOWN_ERROR",
+  "phase": "target_evaluated",
+  "provisional_evidence": "OBSERVED_SUCCESS_NOT_VERIFIED",
+  "cleanup": "PASS",
+  "fingerprint": null,
+  "retry_history": null,
+  "raw_logs": "withheld"
+}

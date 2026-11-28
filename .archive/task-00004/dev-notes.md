@@ -1,0 +1,19 @@
+---
+iteration: 1
+max_iterations: 3
+status: IN_PROGRESS
+escalation_target: none
+---
+
+# Stage 3 — verifikasi belum selesai
+
+- Owner menyetujui kelanjutan setelah eskalasi coverage. Eskalasi coverage sebelumnya ditutup; ini bukan persetujuan review atau waiver pengujian instalasi/upgrade.
+- TASK-001: guard discovery menolak arsip setelah lock dan sebelum write; invalidasi `active`, tes stale cache dan attrs tombol tersedia. Tes view statis bukan bukti browser; tes ORM belum terbukti lulus.
+- TASK-002: katalog dan seed RS384/RS512 serta README diperbarui. Tes memakai RSA 2048 dan PyJWT nyata, JWKS dimock; tidak membuktikan ORM atau upgrade. Lihat `.runtime/algorithm-dev-notes.md` untuk RED/GREEN.
+- TASK-003: parent memverifikasi `sh .agents/skills/odoo-unit-test/scripts/run_tests_in_docker.sh --coverage --coverage-min 80 --addon amr_resource`: **87 lulus**, exit 0, tiga warning; Python 3.7.3; total **85%** (1172 statements, 173 missed); `trust_registry.py` **84%** (670, 104 missed); `oidc_alogritma.py` **98%** (44, 1 missed). Hasil `.runtime/coverage-notes.md` yang 84 lulus/3 gagal merupakan run lebih lama, bukan hasil terakhir. Tidak dijalankan ulang oleh sesi ini.
+- Docker 29.9.0 tersedia. Doctor Testcontainers menggunakan Python terisolasi `/home/dev/.hermes/cache/scratch/odoo-tc-stage3/bin/python`, Odoo 13, PostgreSQL 10, addon `amr_resource`: semua checks true. Virtualenv awal di bawah repository menyebabkan `linked path forbidden` pada discovery; dipindahkan ke scratch dan doctor lulus.
+- Instalasi: `.../bin/python .agents/skills/odoo-testcontainers/scripts/run_test.py --repo /workspace --odoo-version 13 --postgres-version 10 --module amr_resource --mode install --timeout 300`: run `bfd7a66ac0124fa08563dbc5bed701c7`, `UNKNOWN_ERROR`, phase `target_evaluated`, cleanup `PASS`, exit 1. Ulang dengan `--trust-addons`: run `b4ee5655d0aa4c2b86fa6ed08c2a2325`, `UNKNOWN_ERROR`, provisional `UNKNOWN_ERROR`, cleanup `PASS`. Instalasi belum terbukti.
+- Upgrade: baseline diekstrak dari commit `bf16d9196d0b8bba0c88222b1696d011177f1b0a` ke scratch; perintah sama dengan `--mode upgrade --baseline-dir /home/dev/.hermes/cache/scratch/oidc-baseline-stage3/amr_resource`. Run `c51a248d48da47acb990802dbfbc768a`: `UNKNOWN_ERROR`, phase `baseline`, cleanup `PASS`, exit 1. Ulang dengan `--trust-addons`: run `866ee18a0aa448e8a451c756af12a16c`, hasil dan phase sama, cleanup `PASS`. Upgrade target belum tercapai, apalagi dua kali; XML ID, idempotensi, policy lama dan JWT pada DB belum diverifikasi.
+- Integrasi developer: perintah sama dengan `--mode integration --test-tags /amr_resource --trust-addons`: run `0c4c06fb8c0c40c0bf98fe4baa70dc6d`, `UNKNOWN_ERROR`, phase `target_evaluated`, native test count null, cleanup `PASS`, exit 1. Tidak ada tes integrasi yang dapat diklaim lulus. Runner tidak menyimpan log mentah karena risiko rahasia; penyebab spesifik belum teridentifikasi. `--trust-addons` bukan jaminan keamanan atau bukti independen; runner ini tidak dapat memberikan PASS upgrade bahkan jika berjalan sampai akhir.
+- Status MAJ-001: catatan diselaraskan, coverage terdahulu diselesaikan oleh Owner; pekerjaan Stage 3 tetap terbuka. MAJ-002 tetap terbuka. Review lengkap, browser, concurrency, UAT, seluruh AC dan Stage 5 belum lulus. Tester baru boleh menjalankan gate Stage 5 setelah review `APPROVED`.
+- File implementasi/tes yang dicatat pada working tree: `amr_resource/README.md`, `amr_resource/data/oidc_algorithms.xml`, `amr_resource/models/oidc_alogritma.py`, `amr_resource/models/trust_registry.py`, `amr_resource/views/trust_registry_views.xml`, `amr_resource/tests/integration/test_discovery.py`, `amr_resource/tests/unit/test_discovery.py`, `amr_resource/tests/unit/test_rsa_algorithms.py`, `amr_resource/tests/unit/test_trust_registry_coverage.py`. Tidak ada commit sesuai instruksi Owner.
