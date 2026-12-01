@@ -12,7 +12,7 @@ A Feature has exactly four stages, in order:
 1. Analysis (`analyist`)
 2. Development (`developer`)
 3. Review (`reviewer`)
-4. Integration Test (`tester`)
+4. Verification (`tester`)
 
 Do not skip, reorder, or add lifecycle stages. Agents may coordinate within a stage; the Owner decides requirements, acceptance criteria, and any waiver.
 
@@ -48,7 +48,6 @@ The `tester` must:
 - Create Python automation integration test and browser test for the verify aggred Acceptance Criteria `.runtime/acceptance-criteria.md`  document.
 - Prepare the automation test environment isolated using docker or docker compose.
 - Run the automation integration tests as Verification against the aggreed  Acceptance Criteria and `.runtime/test-plan.md`.
-- Run the automation browser tests as Verification against the agreed  Acceptance Criteria and `.runtime/test-plan.md`.
 - Record decisions, artifacts, actual results, and evidence on the Feature issue/task.
 - Preserve failures. If integration tests fail, the tester may create or identify unit tests to help the developer continue TDD; then rerun the applicable workflow checks.
 
