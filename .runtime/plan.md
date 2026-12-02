@@ -1,8 +1,19 @@
-# Rencana
+# Rencana implementasi — disetujui dalam cakupan owner
 
-Status: **rencana dan keputusan analisis disetujui Owner; belum diimplementasikan atau diuji**. Tidak ada implementasi pada tahap analisis.
+1. Petakan runner dan kontrak hasil saat ini; susun addon uji khusus tepercaya dengan test native integrasi dan HttpCase Chromium, termasuk kasus sukses serta kegagalan terkontrol. Catat sumber/revisi addon, dependensi, image dan daemon tepercaya.
+2. Dengan TDD, perbaiki verifikasi addon yang benar-benar dimuat, pemilihan dan eksekusi test, hasil serta bukti browser spesifik. Uji fail closed untuk ketidakpastian, nol test, skip, kesalahan dan timeout; jangan menyimpulkan PASS dari log atau hitungan generik saja.
+3. Verifikasi isolasi per sesi, sesi bersamaan serta cleanup dan status tidak pasti; jangan hapus resource hanya berdasarkan label. Pertahankan penolakan retensi bila kepemilikan dan lifecycle aman belum terbukti.
+4. Terapkan kebijakan bukti minimal: default tidak menyimpan log mentah atau screenshot; setiap retensi memerlukan persetujuan kebijakan eksplisit, pembatasan akses/ukuran/lokasi, masa simpan dan cleanup yang teruji. Jangan membangun retensi spekulatif.
+5. Jalankan unit, integrasi dan browser nyata terhadap Odoo 13/PostgreSQL/Chromium tepercaya. Catat perintah, identitas image dan addon, hasil aktual, bukti eksekusi/origin, isolasi dan cleanup; simpan kegagalan secara aman. Tester menyiapkan otomasi Python dan lingkungan Docker terisolasi untuk UAT.
+6. Review lalu verifikasi sesuai SDLC. Semua tes integrasi wajib lulus untuk ACCEPT; waiver hanya keputusan eksplisit owner, dengan status aktual dan tindak lanjut terpisah. Upgrade, versi lain dan Git baseline tidak dikerjakan.
 
-1. Rancang aksi discovery satu record pada `amr_resource/models/trust_registry.py` dan tombol Odoo 13 di `views/trust_registry_views.xml`. Batasi tombol dan guard server aksi ke grup trust admin dan state draft; izinkan record arsip jika draft. Gunakan record tersimpan dan perilaku simpan form Odoo standar. ACL dan record rule tetap berlaku tanpa bypass `sudo`; enforcement ORM umum di luar cakupan.
-2. Bangun URL discovery sesuai OIDC Discovery 1.0; GET hanya melalui `fetch_json` tanpa kredensial. Validasi objek JSON, exact issuer dan setiap endpoint non-null dengan `preflight_endpoint` atau validasi setara sebelum satu perubahan atomik. Endpoint valid menimpa nilai lama; hilang/null mempertahankan nilai lama, tanpa kewajiban endpoint tambahan per profil. Tolak seluruh hasil jika ada endpoint tidak valid, sebut semua nama field yang ditolak tanpa URL atau detail jaringan. Kegagalan lain memakai pesan aman dan mempertahankan nilai lama.
-3. Tampilkan katalog `oidc.algorithm` lokal read-only hanya untuk trust admin. Jangan menyimpan metadata discovery, membuat algoritma, atau mengubah policy. Batasi perubahan pada `amr_resource`; jangan mengubah runtime verifikasi token. Hindari JavaScript bila view Odoo cukup.
-4. Tambahkan uji unit transport/aksi dengan mock jaringan, uji integrasi Python Odoo untuk kriteria penerimaan, transaksi, akses dan state, serta uji browser tombol/form. Jalankan UAT `acceptance-criteria.md` pada Odoo 13 Community; catat hasil aktual, bukti dan keterbatasan lingkungan. Kegagalan atau pengujian yang belum dijalankan tidak dianggap lulus.
+## Riwayat rencana browser
+
+Daftar berikut adalah konteks terdahulu; profil versi lain dan retensi tanpa kebijakan tidak termasuk komitmen cakupan saat ini.
+
+1. Tambahkan uji RED lalu implementasi profil Odoo 13, image Chromium dan websocket yang dapat direproduksi; verifikasi versi dan binary di image.
+2. Jalankan HttpCase asli pada jaringan internal; pastikan HTTP aktif dan kesiapan server sesuai implementasi Odoo 13. Uji login akun khusus, formulir, hasil, permission jika ada.
+3. Bedakan test selesai, skip, nol test, assertion, timeout dan browser gagal; pastikan sinyal tidak dapat berubah menjadi PASS palsu.
+4. Ekstraksi screenshot/log dibatasi ukuran, validasi path, hak akses dan kebijakan rahasia; uji kegagalan ekstraksi.
+5. Rancang inventaris resource terautentikasi dan lifecycle retensi terpisah dari Ryuk; uji cleanup, sinyal, timeout dan concurrency sebelum membuka keep-on-failure.
+6. Jalankan uji nyata sukses, gagal, skip, nol, timeout, dua sesi bersamaan serta cleanup. Catat image digest, perintah dan hasil; jangan naikkan status eksperimen sebelum semua terpenuhi.

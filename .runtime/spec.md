@@ -1,26 +1,20 @@
-# Spesifikasi: setup endpoint OIDC
+# Spesifikasi perbaikan skill Odoo 13 — analisis
 
-Status: **keputusan dan usulan analisis disetujui Owner; implementasi dan UAT belum dilakukan**. Sumber: `.runtime/intent.md` dan keputusan Owner.
+## Keputusan owner dan cakupan
 
-## Tujuan dan ruang lingkup
-Admin trust menjalankan discovery manual pada `oidc.issuer.register` draft untuk mengisi `jwks_uri`, `token_endpoint`, dan `introspection_endpoint`, serta melihat katalog algoritma lokal. Hanya modul `amr_resource`; tidak ada discovery otomatis saat verifikasi token. Kompatibel Odoo 13 Community tanpa dependensi Python eksternal baru.
+Arahan owner untuk `service-test` menyetujui perbaikan `.agents/skills/odoo-testcontainers`: uji unit, integrasi dan browser nyata untuk addon uji khusus pada Odoo 13, PostgreSQL dan Chromium. `.runtime/intent.md` masih template kosong; arahan owner adalah dasar kebutuhan ini, bukan perubahan intent. Upgrade, versi Odoo lain dan Git baseline di luar cakupan. Riwayat browser di bawah tetap berlaku sebagai konteks, bukan bukti penerimaan.
 
-## Discovery
-- Tombol tersedia hanya bagi `amr_resource.group_oidc_trust_admin` pada record draft yang sudah tersimpan. Aksi server juga memeriksa grup dan state sebelum request atau penulisan. Record arsip boleh jika draft. Perubahan form yang belum disimpan mengikuti perilaku simpan form Odoo standar.
-- URL discovery dibangun sesuai OIDC Discovery 1.0, termasuk issuer dengan path dan trailing slash. Gunakan `amr_resource.transport.fetch_json` sebagai GET tanpa body, authorization, atau kredensial. Respons wajib objek JSON; `issuer` respons wajib sama persis dengan nilai record tanpa normalisasi.
-- Setiap endpoint yang ada dan bukan null wajib lolos validasi HTTPS publik port 443, termasuk resolusi DNS, sebelum disimpan. Gunakan kemampuan transport yang ada, bukan `_https_url` saja. Validasi saat setup tidak menjamin DNS tetap publik; transport tetap memvalidasi saat koneksi berikutnya.
-- Endpoint valid menimpa nilai lama. Properti hilang atau null mempertahankan nilai lama. Tidak ada kewajiban endpoint tambahan berdasarkan profil `jwt` atau `opaque` saat discovery.
-- Selesaikan semua validasi sebelum perubahan atomik. Jika satu atau lebih endpoint tidak valid, tolak seluruh hasil dan pertahankan semua nilai lama; notifikasi menyebut **semua nama field yang ditolak** tanpa URL atau detail internal/jaringan. Kegagalan transport, respons tidak valid, atau issuer tidak cocok juga menolak seluruh hasil dengan pesan aman tanpa detail internal/jaringan.
+## Kontrak hasil dan kepercayaan
 
-## Algoritma
-Tampilkan katalog algoritma lokal yang didukung secara read-only, hanya untuk trust admin. Katalog saat ini hanya RS256. Discovery tidak menyimpan metadata tambahan atau mengubah/mengaktifkan policy. Policy aktif dan metadata kunci tetap membatasi penggunaan; metadata discovery tidak membuktikan dukungan verifikasi access token.
+- Gunakan hanya kode addon dan dependensi, image serta daemon Docker tepercaya. Catat identitas dan digest image, versi, sumber dan revisi addon uji serta dependensinya. Validasi asal addon yang benar-benar dimuat terhadap addon yang dipilih dan dependensinya; konflik, asal tidak cocok atau tidak dapat diverifikasi menggagalkan PASS. Daemon dan kode tepercaya tetap merupakan asumsi, bukan sandbox atau jaminan keamanan absolut.
+- Verifikasi eksekusi test yang dipilih dan hasilnya: test yang benar-benar berjalan, jumlah dan kegagalan/skip, exit status dan bukti browser khusus HttpCase. Hitungan native generik, log saja, atau keberadaan Chromium tidak membuktikan browser berjalan. Nol test, skip saja, kegagalan, timeout, bukti hilang/tidak konsisten, atau origin tidak pasti tidak boleh PASS. Kegagalan cleanup atau status cleanup tidak pasti juga tidak boleh PASS.
+- Pisahkan PostgreSQL, Odoo dan jaringan per sesi; uji sesi paralel serta pastikan cleanup hanya menyasar resource sesi yang dapat dibuktikan kepemilikannya. Label Docker dapat dipalsukan dan bukan otorisasi penghapusan. Proses mati mendadak, daemon gagal, dan resource hasil pembuatan tak pasti harus dilaporkan sebagai belum terverifikasi, bukan dianggap bersih.
+- Bukti diagnosis dapat mengandung rahasia. Default tahan log mentah dan screenshot; jika penyimpanan disediakan, perlu persetujuan dan kebijakan eksplisit, pembatasan ukuran, lokasi dan akses, masa retensi, penghapusan aman serta uji kegagalan. Jangan menjanjikan redaksi sempurna. Retensi container gagal tetap ditolak sampai lifecycle dan kepemilikan terverifikasi; jangan menonaktifkan Ryuk global. Rincian kebijakan bukti/retensi yang belum disetujui tidak boleh diasumsikan.
 
-## Batas keamanan
-Guard server berlaku khusus aksi discovery. Enforcement umum atas penulisan langsung melalui RPC/ORM di luar cakupan; jangan klaim konfigurasi sepenuhnya terlindungi. ACL dan record rule tetap berlaku; jangan gunakan `sudo` untuk melewati akses. Menyembunyikan tombol bukan batas keamanan.
+## Riwayat dan status awal browser — belum selesai
 
-## Lokasi kode relevan
-- `amr_resource/models/trust_registry.py`: model issuer, fields, `_check_endpoints`, guard state, policy algoritma.
-- `amr_resource/views/trust_registry_views.xml`: form, tab Static endpoints dan Algorithm Policy, kontrol grup dan state.
-- `amr_resource/transport.py`: `fetch_json`, `preflight_endpoint`, validasi tujuan dan batas transport.
-- `amr_resource/models/oidc_alogritma.py`, `data/oidc_algorithms.xml`, `security/ir.model.access.csv`: katalog dan hak akses.
-- `tests/unit/test_transport.py`, `tests/unit/test_trust_state.py`, `tests/integration/test_lifecycle.py`, `tests/browser/test_browser.py`: pola pengujian yang ada.
+Target: HttpCase native, Chromium headless dalam container Odoo pada jaringan sesi terisolasi, PostgreSQL terpisah. Proyek menyediakan test login dengan pengguna khusus, navigasi, formulir, verifikasi, serta izin bila ada. CLI memilih mode browser dan test/tag eksplisit. Simpan bukti kegagalan secara aman; jangan bocorkan rahasia. Jangan klaim PASS tanpa bukti test berjalan dan hasil terverifikasi.
+
+Keputusan: utamakan HttpCase daripada browser eksternal; Odoo 13 menjalankan Chromium lokal melalui Chrome DevTools, bukan endpoint Playwright. Source resmi [common.py](https://github.com/odoo/odoo/blob/13.0/odoo/tests/common.py) mendeteksi google-chrome/chromium/chromium-browser, melewati test bila browser tidak ditemukan; websocket Python juga diperlukan. [config.py](https://github.com/odoo/odoo/blob/13.0/odoo/tools/config.py) mendefinisikan `--test-tags`, `--screenshots`, `--screencasts`. Tag native berformat `[-][tag][/module][:class][.method]`. Jangan anggap skip sebagai sukses browser. Tidak ada klaim dukungan versi lain.
+
+Status: `--mode browser --browser-image IMAGE --test-tags SELECTOR` menjalankan native test dalam container Odoo dengan HTTP aktif. Image lokal disediakan pengguna; provisioning reproducible, preflight Chromium, ekstraksi screenshot, log browser, video, retensi kegagalan, profil versi, verifikasi hitungan browser dan origin belum diimplementasikan. Hitungan native umum bukan bukti browser; hasil sukses tetap UNKNOWN_ERROR. Log maupun gambar berpotensi mengandung rahasia; kebijakan saat ini menahan log mentah. `--keep-on-failure` tetap ditolak: Ryuk dapat menghapus container, cleanup manual belum memiliki inventaris terautentikasi. Jangan menonaktifkan Ryuk secara global sebagai solusi.

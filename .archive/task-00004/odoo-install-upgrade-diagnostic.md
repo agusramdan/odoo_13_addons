@@ -1,0 +1,8 @@
+# Diagnostik instalasi/upgrade Stage 3
+
+- Reproduksi instalasi `32c3fe0a09e44056a8fd94b4b6749aa9`: Odoo exit 255, modul `uninstalled`, `ModuleNotFoundError: No module named 'jwt'`, cleanup `PASS`; `.runtime/install-diagnostic.jsonl`.
+- Reproduksi upgrade baseline `514e53231cbf4e30b73a77350ddc2b47`: gejala identik pada fase baseline; target upgrade tidak tercapai; cleanup `PASS`; `.runtime/upgrade-diagnostic.jsonl`.
+- Probe image tanpa jaringan: `odoo:13.0` tidak memiliki `jwt` maupun `cryptography`; image unit Python 3.7.3 memiliki PyJWT 2.8.0 dan cryptography 39.0.2; `.runtime/odoo-diagnostic-environment.txt`. `amr_resource/models/trust_registry.py` mengimpor `jwt`. Image standar runner bukan image unit.
+- Metode: wrapper sementara di scratch memanggil runner asli, hanya mengeluarkan exit code, state dan tipe exception/nama modul Python yang hilang dari log dalam memori; log mentah dan secrets tidak disimpan. `--trust-addons` hanya mengizinkan diagnostik provisional, bukan jaminan keamanan. Tidak ada perubahan kode produksi atau secrets.
+- `UNKNOWN_ERROR` juga merupakan kebijakan fail-closed runner pada exit nonzero dan pada keberhasilan tanpa verifikasi origin; jangan menyimpulkan semua kejadian UNKNOWN_ERROR memiliki penyebab sama. Upgrade butuh verifikasi efek migrasi independen.
+- Langkah berikut: sediakan image Odoo 13 terpercaya dengan dependensi aplikasi yang kompatibel, melalui mekanisme image yang disetujui Owner; runner saat ini mematok `odoo:13.0` sehingga perlu mekanisme runner/image yang disetujui tanpa menimpa tag bersama. Ulangi instalasi, baseline, upgrade dua kali, XML ID, policy dan JWT nyata. Tidak ada bukti PASS instalasi/upgrade atau gate Stage 5.

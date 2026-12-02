@@ -1,4 +1,4 @@
-# odoo-unit-test-mock
+# odoo-unit-test
 
 Portable skill and starter kit for Odoo 13 Community unit tests without PostgreSQL, a registry, or an Odoo server. Python 3.8+ and pytest are required; no Odoo package is needed. The examples use both `unittest` / `unittest.mock` and pytest.
 
@@ -20,7 +20,7 @@ Copy the extracted `odoo-unit-test` folder to `~/.codex/skills/odoo-unit-test` (
 
 ### Hermes Agent
 
-Copy the folder to `~/.hermes/skills/odoo-unit-test-mock`, or into the skills directory configured for your Hermes profile. Start a new session or refresh skills and ask Hermes to use `odoo-unit-test-mock`. Consult [Hermes skills documentation](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/skills.md) for profile-specific settings.
+Copy the folder to `~/.hermes/skills/odoo-unit-test`, or into the skills directory configured for your Hermes profile. Start a new session or refresh skills and ask Hermes to use `odoo-unit-test`. Consult [Hermes skills documentation](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/skills.md) for profile-specific settings.
 
 ## Contents and limitations
 

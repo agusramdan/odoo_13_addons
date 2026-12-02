@@ -1,15 +1,26 @@
-# Kriteria penerimaan dan UAT
+# Kriteria penerimaan — persetujuan owner `service-test`
 
-**Kriteria dan keputusan disetujui Owner; implementasi dan UAT belum dijalankan.** Skenario berikut adalah pengujian yang diwajibkan, bukan bukti hasil.
+Semua kriteria berikut belum diverifikasi; status historis bukan penerimaan. Lingkup hanya addon uji khusus, Odoo 13, PostgreSQL dan Chromium dengan kode, dependensi, image dan daemon tepercaya.
 
-1. **Discovery dan overwrite:** sebagai trust admin, buka issuer tersimpan draft dengan tiga nilai endpoint lama. Kembalikan objek discovery dengan `issuer` persis sama dan tiga endpoint HTTPS publik port 443 baru; tekan tombol. Ketiga nilai baru tersimpan menggantikan nilai lama. Ulangi dengan issuer ber-path dan trailing slash; URL discovery sesuai OIDC Discovery 1.0.
-2. **Hilang/null dan profil:** dengan tiga nilai lama, kembalikan `jwks_uri` valid baru, `token_endpoint` hilang, dan `introspection_endpoint` null. Hanya `jwks_uri` berubah; dua nilai lainnya tetap. Ulangi pada profil `jwt` dan `opaque` tanpa mewajibkan endpoint tambahan saat discovery.
-3. **Akses dan state:** tombol dan daftar algoritma hanya terlihat oleh grup `amr_resource.group_oidc_trust_admin`; tombol tidak tersedia pada state non-draft. Panggil aksi secara langsung sebagai pengguna tanpa grup dan sebagai trust admin pada record non-draft: keduanya ditolak sebelum request dan penulisan. Enforcement penulisan ORM/RPC umum di luar cakupan.
-4. **Record dan form:** pada record tersimpan draft yang diarsipkan, discovery valid dapat dijalankan. Pada record baru atau form berisi perubahan belum disimpan, verifikasi perilaku simpan standar Odoo sebelum aksi; discovery hanya bekerja pada record tersimpan.
-5. **Endpoint tidak valid:** isi semua nilai lama, lalu kembalikan satu endpoint tidak valid dan endpoint lain valid. Seluruh hasil ditolak; semua nilai lama tetap. Ulangi untuk masing-masing `jwks_uri`, `token_endpoint`, dan `introspection_endpoint`, termasuk HTTP, port selain 443, DNS privat, loopback dan campuran publik-privat. Kembalikan beberapa endpoint tidak valid sekaligus: notifikasi menyebut semua nama field yang ditolak, tanpa URL atau detail internal/jaringan, dan tidak ada perubahan parsial.
-6. **Kegagalan discovery:** uji JSON bukan objek, issuer hilang atau berbeda satu karakter, redirect, timeout, respons melebihi batas dan error jaringan. Setiap aksi gagal dengan pesan aman tanpa detail internal/jaringan; seluruh nilai lama tetap.
-7. **Transport:** verifikasi request discovery memakai `amr_resource.transport.fetch_json`, GET tanpa body, authorization atau kredensial, tanpa redirect/proxy. Endpoint tersimpan lolos validasi HTTPS publik port 443 termasuk DNS; transport tetap memvalidasi pada koneksi berikutnya.
-8. **Katalog:** sebagai trust admin, lihat katalog lokal read-only dengan RS256 sebagai algoritma yang saat ini didukung. Discovery tidak menyimpan metadata tambahan atau mengubah/mengaktifkan policy; algoritma tidak didukung tidak ditampilkan sebagai dapat dipakai. Policy dan kunci tetap membatasi verifikasi.
-9. **Regresi:** verifikasi token runtime tidak memicu discovery. Perubahan terbatas pada `amr_resource`, kompatibel Odoo 13 Community, tanpa dependensi Python eksternal baru.
+- [ ] Unit test relevan lulus; integrasi nyata menginstal addon uji khusus dan menjalankan test terpilih pada PostgreSQL/Odoo 13 terisolasi, dengan hasil dan jumlah aktual dibuktikan.
+- [ ] HttpCase nyata menggunakan Chromium headless berjalan pada addon yang sama: login pengguna khusus, navigasi, formulir, simpan dan verifikasi; izin diuji bila tersedia. Selector memilih test dimaksud; bukti spesifik browser membedakannya dari test native generik.
+- [ ] Identitas/sumber/revisi addon dan dependensi serta identitas/digest image dicatat; asal addon yang benar-benar dimuat diverifikasi cocok. Konflik atau origin tidak diketahui tidak PASS.
+- [ ] Hasil, exit status dan bukti eksekusi konsisten; assertion gagal, browser gagal, timeout, nol test, skip saja, bukti hilang/tidak konsisten, kegagalan atau ketidakpastian infrastruktur/cleanup tidak menghasilkan PASS. Asumsi kepercayaan dan keterbatasan bukti dinyatakan.
+- [ ] Dua sesi nyata bersamaan memiliki DB, jaringan dan resource terpisah; cleanup berhasil tanpa menyentuh resource lain. Kegagalan cleanup dan pembuatan resource tak pasti dilaporkan eksplisit; label saja bukan bukti kepemilikan.
+- [ ] Bukti aman secara proporsional: log mentah dan screenshot ditahan secara default; penyimpanan hanya dengan kebijakan eksplisit yang mencakup batas ukuran, lokasi, akses, masa simpan dan penghapusan serta pengujian kegagalan. Retensi container tetap ditolak kecuali lifecycle aman terbukti dan disetujui; tidak ada klaim keamanan absolut.
+- [ ] Tester mencatat perintah, versi/digest, sumber addon, hasil aktual dan bukti eksekusi, origin, isolasi, cleanup pada tugas; kegagalan dipertahankan tanpa membocorkan rahasia. Unit/mock tidak menggantikan integrasi atau browser nyata.
 
-UAT: jalankan pengujian integrasi Python dan pengujian browser yang relevan; catat lingkungan, hasil aktual, bukti, kegagalan dan keputusan Owner. Persetujuan kriteria bukan penerimaan hasil UAT.
+Upgrade, versi lain dan Git baseline di luar cakupan. ACCEPT memerlukan semua tes integrasi wajib lulus; hanya owner dapat memberi waiver eksplisit dengan status aktual dan tindak lanjut terpisah.
+
+## Riwayat kriteria browser
+
+Butir historis berikut dibaca sesuai cakupan dan kebijakan bukti di atas; bukan kewajiban menyimpan artefak atau mendukung versi lain.
+
+- [ ] Browser HttpCase Odoo 13 sungguh berjalan headless pada sesi jaringan terisolasi; test login, navigasi, simpan, verifikasi dan izin bila tersedia berjalan nyata.
+- [ ] `--mode browser` dan selector memilih test dengan tepat; skip atau nol test tidak PASS.
+- [ ] Screenshot, log browser, diagnosis kegagalan aman tersedia sesuai dukungan native; timeout/assertion/browser error terklasifikasi.
+- [ ] Sesi paralel terisolasi; cleanup tidak menyentuh resource lain; retensi kegagalan bertahan setelah proses keluar dan cleanup eksplisit aman.
+- [ ] Profil versi terpisah; hanya Odoo 13 yang diklaim setelah diverifikasi.
+- [ ] Semua kriteria dibuktikan eksekusi nyata; origin, integritas laporan dan batas kepercayaan terdokumentasi.
+
+Status: semua kriteria browser NOT RUN / belum diimplementasikan. Selector CLI parsial tersedia untuk integration/upgrade; ini bukan penerimaan browser.

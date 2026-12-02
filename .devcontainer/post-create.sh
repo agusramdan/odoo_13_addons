@@ -72,14 +72,12 @@ Status: [draft | approved | dropped]
 
 ## Constraints
 - Kompatibel dengan Odoo 13.0 Community tanpa menambah dependensi Python eksternal baru.
+- Gunakan image odoo:13.0@sha256:487514270bff6f4a37cfb7532a2f513cfca7ea4ce996f628c6d9edd4502be2a6 untuk keperluan testing.
 - Agent menulis document directory .runtime
-- ledger directori ./.runtime
-- Trial test max 3 untuk integation test atau browser test.
 - [Batasan keras: tenggat waktu, regulasi, anggaran, keamanan, atau sistem yang tidak boleh diubah]
 
 ## Out of Scope
 - Pembatasan enforcement melalui RPC/ORM langsung
-- Production Code Testing
 - [Daftar tegas hal-hal yang TIDAK akan dikerjakan pada iterasi ini]
 
 ## Open Questions

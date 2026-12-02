@@ -9,8 +9,8 @@ Python 3.10+, pip, Docker Engine and sufficient disk space are required. From th
 ```sh
 ./scripts/bootstrap.sh
 . .venv/bin/activate
-odoo-testcontainers-doctor --repo /path/to/project --odoo-version 13
-odoo-testcontainers --repo /path/to/project --odoo-version 13 --postgres-version 10 --module addon_name --mode integration
+python scripts/doctor.py --repo /workspace --odoo-version 13s
+python scripts/run_test.py --repo /workspace --odoo-version 13 --postgres-version 10 --module addon_name --mode integration
 ```
 
 The bootstrap accepts an optional venv path. If Python's venv lacks pip, install your OS's venv/pip package or use `uv venv .venv && uv pip install --python .venv/bin/python .`. The CLI also runs without an agent: `python scripts/doctor.py --repo /path/to/project --odoo-version 13`, then `python scripts/run_test.py --repo /path/to/project --odoo-version 13 --module addon_name --mode install`. Install requirements first. Doctor currently requires local `odoo:13.0` and `postgres:10` images. A successful runner invocation is not proof of a passing test: inspect its JSON and the limitations in SKILL.md.
@@ -41,4 +41,4 @@ and user documentation in docs/user/. Report success only when execution and res
 
 ## Scope and structure
 
-The current runner is experimental; smoke/security modes, Git baseline, verified migration effects, reliable result attestation, authenticated manual cleanup and complete diagnostics/reporting remain incomplete. Browser tests and HttpCase verification were excluded and are NOT RUN. No additional Odoo version is claimed. The CLI and library install under `odoo_testcontainers`; the prompt's planned module split and reference files have not yet been implemented.
+The current runner is experimental; smoke/security modes, Git baseline, verified migration effects, reliable result attestation, authenticated manual cleanup and complete diagnostics/reporting remain incomplete. Browser mode is experimental: supply `--mode browser --browser-image LOCAL_IMAGE --test-tags /module:Class.method`; the local Odoo 13 image must include Chromium and Python websocket-client. Native HttpCase runs in the Odoo container; one real project test has been observed, not independently verified. No image build/provisioning workflow, screenshots, browser logs, video, retention or reliable browser-only test counting is provided. Missing tests may return UNKNOWN_ERROR. See SKILL.md. No additional Odoo version is claimed. The CLI and library install under `odoo_testcontainers`; the prompt's planned module split and reference files have not yet been implemented.

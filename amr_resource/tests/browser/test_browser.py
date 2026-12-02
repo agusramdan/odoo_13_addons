@@ -16,11 +16,15 @@ class TestIssuerBrowser(HttpCase):
             (async function () {
                 async function wait(fn) {
                     for (var i = 0; i < 150; i++) {
-                        if (fn()) return;
+                        var value = fn(); if (value) return value;
                         await new Promise(resolve => setTimeout(resolve, 100));
                     }
                     throw new Error('Timeout waiting for discovery button');
                 }
+                var calls = 0;
+                var target = {click: () => { calls++; }};
+                (await wait(() => { calls++; return target; })).click();
+                if (calls !== 2) throw new Error('wait must return the first truthy result');
                 function visible() {
                     var el = document.querySelector('button[name="action_discover_endpoints"]');
                     return el && el.offsetParent !== null;

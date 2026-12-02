@@ -3,10 +3,9 @@ name: odoo-testcontainers
 description: Run isolated Odoo addon tests using Docker, PostgreSQL and Testcontainers.
 ---
 
-# Status: incomplete
+# Testcontainers Python Skill
 
-Experimental only; do not use as a test gate. A preliminary doctor and runner
-provision PostgreSQL and Odoo through Testcontainers, using an internal network
+A preliminary doctor and runner provision PostgreSQL and Odoo through Testcontainers, using an internal network
 and Docker API archive upload into the container filesystem. Only the selected
 addon and its discovered transitive local dependencies are copied; symlinks,
 hardlinks and special files are rejected. The copy is not read-only. Discovery
@@ -63,6 +62,10 @@ containers are not a sandbox for untrusted addons.
 Docker logs are read through the SDK's streamed HTTP response with bounded application
 reads and frame-length checks. The application limit does not prove bounds on HTTP
 library or transport buffering, nor an absolute deadline inside every transport.
+The runner is a standalone CLI and requires exclusive use of SIGALRM and ITIMER_REAL;
+embedding main() in a process with an existing alarm is unsupported. The cleanup helper
+rejects an active ITIMER_REAL rather than replacing it, and requires exclusive SIGALRM
+use in the main thread during cleanup.
 Only the local Docker Unix-socket path has been exercised here; TCP, TLS, SSH,
 proxies and other SDK/library versions are NOT VERIFIED. Incomplete responses,
 timeouts and oversized frames fail closed; the session alarm is best effort.
@@ -75,8 +78,9 @@ Run preliminary unit tests from the repository root:
 python3 -m unittest discover -s .agents/skills/odoo-testcontainers/tests/unit -v
 ```
 
+Browser mode accepts an explicit local `--browser-image` (trusted Odoo 13 image with Chromium and Python websocket-client) and `--test-tags`; it enables HTTP and runs native tests in the Odoo container. Generic native test counts do not establish browser execution and cannot produce provisional browser success. Before provisioning, the runner resolves both local image IDs and pins them for container creation; reports include those IDs and the SHA-256 of the uploaded addon archive. Image IDs are config digests, not registry manifest digests or proof of provenance. The archive hash identifies copied local bytes, not image-provided dependencies or loaded origins. Upgrade reports also include the baseline archive SHA-256. Runtime identity pinning and reporting are unit-tested only, not verified with Docker. Image resolution uses the Testcontainers network client; container clients must report the same nonempty daemon ID before creation. Created container image IDs, including PostgreSQL, are checked before start; PostgreSQL uses Docker create rather than run to prevent an automatic image pull. Daemon IDs are daemon-reported, not authenticated, and do not protect against a hostile daemon or endpoint replacement. Docker behavior remains unverified. In upgrade mode `addon_archive_id` hashes the combined target upload, including baseline-only dependencies; `baseline_archive_id` hashes the separate baseline upload. Image provenance and browser execution are not independently verified. Raw logs and screenshots are withheld, not collected. No video, retention, browser failure classification or browser-specific no-tests guarantee is implemented. A real project selector returned UNKNOWN_ERROR, native count 1 and cleanup PASS; this does not prove browser execution. Only Odoo 13 was exercised.
+
 Skill-specific Docker integration tests are available at `tests/integration`; run them
-only when authorized. Current integration verification, browser tests and HttpCase
-verification are NOT RUN, not PASS. Historical probes do not establish the current
+only when authorized. Current integration verification is NOT RUN, not PASS. Historical probes do not establish the current
 result. Provisional evidence assumes trusted logs and state; it does not verify addon
 origins or migration effects. Infrastructure or cleanup failures fail the tests.
