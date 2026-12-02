@@ -42,7 +42,7 @@ The Python runtime inside the Odoo container must remain compatible with the sel
 
 ## 4. Skill Directory Structure
 
-Create the following structure in .agent/skills:
+Create the following structure in .agents/skills:
 
 ```text
 odoo-testcontainers/
