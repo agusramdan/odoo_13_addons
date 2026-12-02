@@ -1,6 +1,14 @@
-# Verifikasi independen terkini — 2026-12-02 UTC
+# Verifikasi — pembaruan 2026-12-02 UTC
 
-**Gate: NOT ACCEPTED.** Suite unit lulus; integrasi Docker parsial, dua skip; kriteria wajib belum seluruhnya dijalankan atau dipenuhi. Browser dan verifikasi HttpCase **NOT RUN**, sesuai pengecualian Owner; dukungan HttpCase belum dibuktikan. Ini bukan keputusan waiver/UAT Owner.
+- Unit skill: 63 tes lulus, exit 0, melalui `/home/dev/.hermes/cache/scratch/odoo-tc-venv/bin/python -m unittest discover -s .agents/skills/odoo-testcontainers/tests/unit -q` pada working tree saat verifikasi.
+- Integration test skill: NOT RUN pada verifikasi terbaru sesuai arahan Owner. Hasil historis di bawah tidak membuktikan kondisi working tree saat ini.
+- Browser dan verifikasi HttpCase: NOT RUN. Review terbaru bersifat statis; mode integration CLI tersedia. Tes native contoh masih ada; penghapusannya belum diselesaikan.
+- Integration test skill termasuk waiver Owner karena tidak diperlukan; status aktual tetap NOT RUN, bukan PASS.
+- Keputusan Owner: menerima seluruhnya dengan waiver karena development skill berbeda dengan development addon. Pengujian dan kriteria lain yang belum diverifikasi tetap NOT RUN atau NOT VERIFIED sesuai hasil aktual, bukan PASS. Catatan: follow-up Feature terpisah untuk setiap item yang di-waive dan PR terbuka belum dicatat; handoff SDLC belum lengkap.
+
+## Hasil historis — bukan verifikasi terkini
+
+**Gate historis: NOT ACCEPTED.** Suite unit lulus; integrasi Docker parsial, dua skip; kriteria wajib belum seluruhnya dijalankan atau dipenuhi. Browser dan verifikasi HttpCase **NOT RUN**, sesuai pengecualian Owner; dukungan HttpCase belum dibuktikan. Ini bukan keputusan waiver/UAT Owner.
 
 ## Lingkungan dan sumber
 

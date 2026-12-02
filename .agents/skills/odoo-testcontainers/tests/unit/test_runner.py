@@ -10,6 +10,19 @@ sys.path.insert(0, str(ROOT))
 
 
 class RunnerTests(unittest.TestCase):
+    def test_integration_mode_is_supported(self):
+        from lib.runner import odoo_command
+        from lib.reporter import safe_summary
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/run_test.py'), '--help'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn('{install,integration,upgrade}', result.stdout)
+        command = odoo_command('test_odoo13_demo_123', 'demo', 'integration')
+        self.assertIn('--init=demo', command)
+        self.assertIn('--test-enable', command)
+        self.assertIn('--test-tags=/demo', command)
+        self.assertEqual(safe_summary({'run_id': 'abc', 'result': 'UNKNOWN_ERROR', 'mode': 'integration'})['mode'], 'integration')
+
     def test_nonzero_exit_cannot_report_observed_success(self):
         from lib.runner import target_evidence
         log = ('odoo.modules.loading: Modules loaded.\n'
@@ -23,30 +36,142 @@ class RunnerTests(unittest.TestCase):
     def test_trusted_assertion_is_not_install_failure(self):
         from lib.runner import target_evidence
         log = 'odoo.modules.module: Module demo: 1 failures, 0 errors'
-        self.assertEqual(target_evidence(1, log, 'integration', 'installed', 'demo', True)[0], 'TEST_ASSERTION_FAILED')
+        self.assertEqual(target_evidence(1, log, 'integration', 'installed', 'demo', True)[0], 'UNKNOWN_ERROR')
+        self.assertEqual(target_evidence(1, log, 'integration', 'installed', 'demo', True, log_complete=True)[0], 'TEST_ASSERTION_FAILED')
         self.assertNotEqual(target_evidence(1, log, 'integration', 'installed', 'demo', False)[0], 'TEST_ASSERTION_FAILED')
         self.assertNotEqual(target_evidence(0, 'odoo.modules.loading: Modules loaded.', 'install', 'installed', 'demo', True)[0], 'PASS')
 
 
-    def test_streamed_log_limit_fails_closed(self):
+    def test_http_error_does_not_read_body(self):
+        import requests
+        from types import SimpleNamespace
         from lib.runner import bounded_log
-        class Container:
-            def logs(self, **kwargs):
-                self.kwargs = kwargs
-                return iter([b'abc', b'def'])
-        container = Container()
-        self.assertEqual(bounded_log(container, 6), 'abcdef')
-        self.assertTrue(container.kwargs['stream'])
-        with self.assertRaises(ValueError):
-            bounded_log(container, 5)
+        response = requests.Response()
+        response.status_code = 500
+        response.url = 'http://example.invalid/'
+        class Raw:
+            closed = False
+            def read(self, *args, **kwargs):
+                raise AssertionError('error body was read')
+            def close(self):
+                self.closed = True
+        response.raw = Raw()
+        api = SimpleNamespace(_url=lambda *a: 'url', _get=lambda *a, **kw: response)
+        from docker.api.client import APIClient
+        api._raise_for_status = APIClient._raise_for_status.__get__(api)
+        container = SimpleNamespace(id='id', client=SimpleNamespace(api=api))
+        with self.assertRaises(requests.HTTPError):
+            bounded_log(container)
+        self.assertTrue(response.raw.closed)
 
-    def test_streamed_log_uses_real_byte_budget_for_large_frame(self):
+    def test_stream_read_timeout_is_normalized_and_closed(self):
+        from types import SimpleNamespace
+        from urllib3.exceptions import ReadTimeoutError
         from lib.runner import bounded_log
-        class Container:
-            def logs(self, **kwargs):
-                return iter([b'a' * 10])
-        self.assertRaises(ValueError, bounded_log, Container(), 9)
-        self.assertEqual(bounded_log(Container(), 10), 'a' * 10)
+        class Response:
+            closed = False
+            def raise_for_status(self):
+                pass
+            def close(self):
+                self.closed = True
+        response = Response()
+        def read(*args, **kwargs):
+            raise ReadTimeoutError(None, None, 'timed out')
+        response.raw = SimpleNamespace(read=read)
+        api = SimpleNamespace(_url=lambda *a: 'url', _get=lambda *a, **kw: response)
+        container = SimpleNamespace(id='id', attrs={'Config': {'Tty': True}}, client=SimpleNamespace(api=api))
+        with self.assertRaises(TimeoutError):
+            bounded_log(container)
+        self.assertTrue(response.closed)
+
+    def test_frame_header_checked_before_payload_read(self):
+        import io
+        import struct
+        from types import SimpleNamespace
+        from lib.runner import bounded_log
+        class Response:
+            def __init__(self):
+                class Raw(io.BytesIO):
+                    def read(self, size, decode_content=False):
+                        return super().read(size)
+                self.raw = Raw(struct.pack('>BxxxI', 1, 0xffffffff))
+                self.closed = False
+            def close(self):
+                self.closed = True
+            def raise_for_status(self):
+                pass
+        response = Response()
+        api = SimpleNamespace(_url=lambda *a: 'url', _get=lambda *a, **kw: response)
+        container = SimpleNamespace(id='id', attrs={'Config': {'Tty': False}}, client=SimpleNamespace(api=api))
+        with self.assertRaises(ValueError):
+            bounded_log(container, 32)
+        self.assertEqual(response.raw.tell(), 8)
+        self.assertTrue(response.closed)
+
+    def test_chunked_http_response_decoded(self):
+        import http.server
+        import struct
+        import threading
+        import requests
+        from types import SimpleNamespace
+        from lib.runner import bounded_log
+        frame = struct.pack('>BxxxI', 1, 6) + b'abcdef'
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Transfer-Encoding', 'chunked')
+                self.end_headers()
+                for chunk in (frame[:3], frame[3:9], frame[9:]):
+                    self.wfile.write(('%x\r\n' % len(chunk)).encode() + chunk + b'\r\n')
+                self.wfile.write(b'0\r\n\r\n')
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = 'http://127.0.0.1:%d/' % server.server_port
+            api = SimpleNamespace(_url=lambda *a: url, _get=requests.get,
+                                  _raise_for_status=lambda r: r.raise_for_status())
+            container = SimpleNamespace(id='id', attrs={'Config': {'Tty': False}}, client=SimpleNamespace(api=api))
+            self.assertEqual(bounded_log(container, 6), 'abcdef')
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_streamed_log_limits_and_truncation(self):
+        import io
+        import struct
+        from types import SimpleNamespace
+        from lib.runner import bounded_log
+        class Raw(io.BytesIO):
+            def read(self, size, decode_content=False):
+                return super().read(min(size, 2))
+        class Response:
+            def __init__(self, content):
+                self.raw = Raw(content)
+                self.closed = False
+            def close(self):
+                self.closed = True
+            def raise_for_status(self):
+                pass
+        def run(content, tty, limit):
+            response = Response(content)
+            api = SimpleNamespace(_url=lambda *a: 'url', _get=lambda *a, **kw: response,
+                                  _raise_for_status=lambda r: None)
+            container = SimpleNamespace(id='id', attrs={'Config': {'Tty': tty}}, client=SimpleNamespace(api=api))
+            try:
+                return bounded_log(container, limit)
+            finally:
+                self.assertTrue(response.closed)
+        frame = struct.pack('>BxxxI', 1, 6) + b'abcdef'
+        self.assertEqual(run(frame, False, 6), 'abcdef')
+        self.assertEqual(run(b'abcdef', True, 6), 'abcdef')
+        for content, tty, limit in [(frame, False, 5), (b'abcdef', True, 5),
+                                    (frame[:-1], False, 6), (frame[:4], False, 6)]:
+            with self.subTest(content=content, tty=tty), self.assertRaises(ValueError):
+                run(content, tty, limit)
 
     def test_unsigned_logs_are_unknown_error(self):
         from lib.runner import evaluate
@@ -135,10 +260,11 @@ class RunnerTests(unittest.TestCase):
         run = 'odoo.modules.module: odoo.addons.demo.tests.test_x running tests.\nodoo.modules.module: Ran 1 test in 0.024s\n'
         zero = run.replace('Ran 1 test', 'Ran 0 tests')
         self.assertEqual(target_evidence(0, complete, 'integration', 'installed', 'demo', True), ('UNKNOWN_ERROR', 'UNKNOWN_ERROR', None))
-        self.assertEqual(target_evidence(0, complete + zero, 'integration', 'installed', 'demo', True), ('NO_TESTS_EXECUTED', 'NO_TESTS_EXECUTED', 0))
-        self.assertEqual(target_evidence(0, complete + run, 'integration', 'installed', 'demo', True), ('UNKNOWN_ERROR', 'OBSERVED_SUCCESS_NOT_VERIFIED', 1))
+        self.assertEqual(target_evidence(0, complete + zero, 'integration', 'installed', 'demo', True), ('UNKNOWN_ERROR', 'UNKNOWN_ERROR', None))
+        self.assertEqual(target_evidence(0, complete + zero, 'integration', 'installed', 'demo', True, log_complete=True), ('NO_TESTS_EXECUTED', 'NO_TESTS_EXECUTED', 0))
+        self.assertEqual(target_evidence(0, complete + run, 'integration', 'installed', 'demo', True, log_complete=True), ('UNKNOWN_ERROR', 'OBSERVED_SUCCESS_NOT_VERIFIED', 1))
         self.assertEqual(target_evidence(0, complete + run, 'integration', 'installed', 'demo', False), ('UNKNOWN_ERROR', 'NOT_VERIFIED', None))
-        self.assertEqual(target_evidence(0, complete + run, 'upgrade', 'installed', 'demo', True), ('UNKNOWN_ERROR', 'OBSERVED_SUCCESS_NOT_VERIFIED', 1))
+        self.assertEqual(target_evidence(0, complete + run, 'upgrade', 'installed', 'demo', True, log_complete=True), ('UNKNOWN_ERROR', 'OBSERVED_SUCCESS_NOT_VERIFIED', 1))
         self.assertEqual(target_evidence(0, complete, 'integration', 'installed', 'demo', False), ('UNKNOWN_ERROR', 'NOT_VERIFIED', None))
 
     def test_failure_counts_require_trusted_matched_evidence(self):
@@ -150,7 +276,8 @@ class RunnerTests(unittest.TestCase):
             for summary in ('1 failures, 0 errors', '0 failures, 1 errors'):
                 log = run + 'odoo.modules.module: Module demo: ' + summary
                 with self.subTest(mode=mode, summary=summary):
-                    self.assertEqual(target_evidence(1, log, mode, 'installed', 'demo', True)[2], 2)
+                    self.assertIsNone(target_evidence(1, log, mode, 'installed', 'demo', True)[2])
+                    self.assertEqual(target_evidence(1, log, mode, 'installed', 'demo', True, log_complete=True)[2], 2)
                     self.assertIsNone(target_evidence(1, log, mode, 'installed', 'demo', False)[2])
                     self.assertIsNone(target_evidence(1, log.replace('Ran 2 tests in 0.1s', 'incomplete'), mode, 'installed', 'demo', True)[2])
 
@@ -327,7 +454,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_command_explicit_database_and_no_external_host(self):
         from lib.runner import odoo_command
-        command = odoo_command('test_odoo13_demo_123', 'demo', 'integration')
+        command = odoo_command('test_odoo13_demo_123', 'demo', 'upgrade')
         self.assertIn('--database=test_odoo13_demo_123', command)
         self.assertIn('--db_host=db', command)
         self.assertIn('--test-enable', command)

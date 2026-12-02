@@ -6,18 +6,55 @@ from .guard import read_manifest
 
 
 def bounded_log(container, limit=4 * 1024 * 1024):
-    # ponytail: bounded in memory; larger logs require an independently bounded sink.
-    data = bytearray()
-    stream = container.logs(stream=True, follow=False)
+    import struct
+    from requests.exceptions import Timeout as RequestsTimeout
+    from urllib3.exceptions import TimeoutError as UrllibTimeout
+    if limit < 0:
+        raise ValueError('invalid log limit')
+    api = container.client.api
     try:
-        for chunk in stream:
-            if len(chunk) > limit - len(data):
-                raise ValueError('log limit exceeded')
-            data.extend(chunk)
+        response = api._get(api._url('/containers/{0}/logs', container.id),
+                            params={'stdout': 1, 'stderr': 1, 'follow': 0, 'tail': 'all'}, stream=True)
+    except (RequestsTimeout, UrllibTimeout) as exc:
+        raise TimeoutError('log transport timed out') from exc
+    data = bytearray()
+    try:
+        response.raise_for_status()
+        tty = container.attrs['Config']['Tty']
+        def read_exact(size):
+            result = bytearray()
+            while len(result) < size:
+                chunk = response.raw.read(min(size - len(result), 65536), decode_content=False)
+                if not chunk:
+                    break
+                result.extend(chunk)
+            return result
+        if tty:
+            while True:
+                chunk = read_exact(min(65536, limit - len(data) + 1))
+                if len(chunk) > limit - len(data):
+                    raise ValueError('log limit exceeded')
+                data.extend(chunk)
+                if not chunk:
+                    break
+        else:
+            while True:
+                header = read_exact(8)
+                if not header:
+                    break
+                if len(header) != 8 or header[0] not in (1, 2) or header[1:4] != b'\0\0\0':
+                    raise ValueError('invalid log frame header')
+                size = struct.unpack('>I', header[4:])[0]
+                if size > limit - len(data):
+                    raise ValueError('log limit exceeded')
+                payload = read_exact(size)
+                if len(payload) != size:
+                    raise ValueError('truncated log frame')
+                data.extend(payload)
+    except (RequestsTimeout, UrllibTimeout) as exc:
+        raise TimeoutError('log transport timed out') from exc
     finally:
-        close = getattr(stream, 'close', None)
-        if close:
-            close()
+        response.close()
     return data.decode('utf-8', errors='replace')
 
 
@@ -144,12 +181,11 @@ def native_count(log, module, allow_error=False):
 
 
 def target_evidence(exit_code, log, mode, state, module, trusted, log_complete=False):
-    log_complete = log_complete or trusted
     observed = evaluate(exit_code, log, 'integration' if mode == 'upgrade' else mode, state, module, trusted=True, log_complete=log_complete) if trusted else 'NOT_VERIFIED'
     result = evaluate(exit_code, log, mode, state, module, trusted=False, log_complete=log_complete)
     if trusted and observed in ('NO_TESTS_EXECUTED', 'TEST_ASSERTION_FAILED'):
         result = observed
-    count = native_count(log, module, allow_error=True) if trusted and mode in ('integration', 'upgrade') else None
+    count = native_count(log, module, allow_error=True) if trusted and log_complete and mode in ('integration', 'upgrade') else None
     return result, 'OBSERVED_SUCCESS_NOT_VERIFIED' if observed == 'PASS' else observed, count
 
 

@@ -60,16 +60,23 @@ scan, so Hermes loading is NOT VERIFIED. See [README.md](README.md) for setup,
 CLI installation and discovery details. Docker daemon access is privileged;
 containers are not a sandbox for untrusted addons.
 
+Docker logs are read through the SDK's streamed HTTP response with bounded application
+reads and frame-length checks. The application limit does not prove bounds on HTTP
+library or transport buffering, nor an absolute deadline inside every transport.
+Only the local Docker Unix-socket path has been exercised here; TCP, TLS, SSH,
+proxies and other SDK/library versions are NOT VERIFIED. Incomplete responses,
+timeouts and oversized frames fail closed; the session alarm is best effort.
+Trusting addons does not establish log completeness. Do not treat this mechanism
+as a security or resource-exhaustion boundary.
+
 Run preliminary unit tests from the repository root:
 
 ```sh
 python3 -m unittest discover -s .agents/skills/odoo-testcontainers/tests/unit -v
-python3 -m unittest discover -s .agents/skills/odoo-testcontainers/tests/integration -v
 ```
 
-Install the pinned requirements first. Docker integration checks require a working
-Docker daemon. On Python 3.14.10 with the pinned requirements and Docker, the
-unit suite passed 36 tests; the integration suite passed the image-name conflict
-check and reported 2 NOT VERIFIED skips. Provisional evidence assumes trusted logs and
-state; it does not verify addon origins or migration effects. Infrastructure or
-cleanup failures fail the tests rather than produce those skips.
+Skill-specific Docker integration tests are available at `tests/integration`; run them
+only when authorized. Current integration verification, browser tests and HttpCase
+verification are NOT RUN, not PASS. Historical probes do not establish the current
+result. Provisional evidence assumes trusted logs and state; it does not verify addon
+origins or migration effects. Infrastructure or cleanup failures fail the tests.
