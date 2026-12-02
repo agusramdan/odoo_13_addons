@@ -10,6 +10,16 @@ sys.path.insert(0, str(ROOT))
 
 
 class RunnerTests(unittest.TestCase):
+    def test_nonzero_exit_cannot_report_observed_success(self):
+        from lib.runner import target_evidence
+        log = ('odoo.modules.loading: Modules loaded.\n'
+               'odoo.modules.module: odoo.addons.demo.tests.test_demo running tests.\n'
+               'odoo.modules.module: Ran 1 test in 0.01s\n'
+               'odoo.service.server: All post-tested in 0.01s')
+        result, evidence, count = target_evidence(1, log, 'integration', 'installed', 'demo', True, log_complete=True)
+        self.assertNotEqual(evidence, 'OBSERVED_SUCCESS_NOT_VERIFIED')
+        self.assertNotEqual(result, 'PASS')
+
     def test_trusted_assertion_is_not_install_failure(self):
         from lib.runner import target_evidence
         log = 'odoo.modules.module: Module demo: 1 failures, 0 errors'
@@ -55,7 +65,8 @@ class RunnerTests(unittest.TestCase):
         failure = 'odoo.modules.module: Module demo: 1 failures, 0 errors\n'
         self.assertEqual(evaluate(1, failure, 'integration', 'installed', 'demo', trusted=True, log_complete=True), 'TEST_ASSERTION_FAILED')
         self.assertEqual(evaluate(0, failure, 'integration', 'installed', 'demo', trusted=True, log_complete=True), 'TEST_ASSERTION_FAILED')
-        self.assertEqual(evaluate(1, complete + run, 'integration', 'installed', 'demo', trusted=True, log_complete=True), 'PASS')
+        self.assertEqual(evaluate(1, complete + run, 'integration', 'installed', 'demo', trusted=True, log_complete=True), 'UNKNOWN_ERROR')
+        self.assertEqual(evaluate(0, complete + run, 'integration', 'installed', 'demo', trusted=True, log_complete=True), 'PASS')
 
     def test_cleanup_deadline_reports_unverified(self):
         import time

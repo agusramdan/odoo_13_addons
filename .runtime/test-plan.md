@@ -1,6 +1,6 @@
-# Rencana uji dan UAT draft — task agent
+# Rencana uji dan UAT — task agent
 
-Status: DRAFT, belum disetujui Owner. Docker sintetis diizinkan sebelumnya; browser test dikecualikan Owner, U08 NOT RUN. Bukti historis dipertahankan, bukan hasil terkini; status kasus menunggu verifikasi ulang.
+Status: disetujui Owner. Docker sintetis, build dan pull diizinkan; default Odoo 13/PostgreSQL 10. Browser test dan verifikasi HttpCase dikecualikan Owner, NOT RUN; dukungan HttpCase tetap dalam cakupan. Bukti historis dipertahankan, bukan hasil terkini; status kasus menunggu verifikasi ulang.
 
 | ID | AC | Uji dan oracle |
 |---|---|---|
@@ -17,4 +17,4 @@ Status: DRAFT, belum disetujui Owner. Docker sintetis diizinkan sebelumnya; brow
 ## Prosedur dan bukti
 Tester menggunakan DB sintetis sekali pakai, network internal tanpa port host dan image terverifikasi yang disetujui; Docker sintetis, unduhan image dan build sudah diizinkan; default Odoo 13/PostgreSQL 10. Batas resource belum ditentukan. Snapshot source dan identitas image, perintah, waktu, exit, test IDs/counts, laporan tersanitasi, resource ID dan readback cleanup direkam per kasus. Dokumentasikan sumber baseline upgrade dan pastikan tidak ada kredensial produksi. Pisahkan bukti pengujian runner dari hasil produk addon. Pertahankan FAIL, ERROR dan NOT RUN; kondisi runtime atau dependency yang belum tersedia adalah BLOCKED, bukan PASS.
 
-SDLC memerlukan automation integration dan browser serta keputusan Owner atas UAT. Jika kewajiban browser tidak cocok dengan lingkup produk, pertanyaan ini perlu diputuskan secara eksplisit; jangan menganggap uji CLI/mock sebagai browser. Waiver hanya oleh Owner setelah hasil aktual, dengan alasan, cakupan dan follow-up terpisah.
+SDLC memerlukan automation integration serta keputusan Owner atas UAT. Owner mengecualikan browser test dan verifikasi HttpCase; jangan menganggap uji CLI/mock sebagai browser. Keputusan gate dan waiver tidak diasumsikan; waiver hanya oleh Owner dengan alasan, cakupan dan follow-up terpisah.

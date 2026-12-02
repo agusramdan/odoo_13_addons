@@ -44,6 +44,26 @@ class ConfigSessionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_config(repo, overrides=overrides)
 
+    def test_manual_cleanup_only_requires_session_and_fails_closed(self):
+        import contextlib
+        import io
+        import json
+        import runpy
+        import types
+        from unittest.mock import patch
+
+        client = Mock()
+        docker = types.SimpleNamespace(from_env=Mock(return_value=client))
+        output = io.StringIO()
+        script = pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'cleanup.py'
+        with patch.dict(sys.modules, {'docker': docker}), patch.object(
+            sys, 'argv', [str(script), '--session', 'a' * 32]
+        ), contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as result:
+            runpy.run_path(str(script), run_name='__main__')
+        self.assertEqual(result.exception.code, 1)
+        self.assertIn('ownership', json.loads(output.getvalue())['errors'][0])
+        client.containers.list.assert_not_called()
+
     def test_cleanup_rechecks_both_labels(self):
         session = 'a' * 32
         good = Mock(labels={'managed-by': 'odoo-testcontainers', 'test-session': session})

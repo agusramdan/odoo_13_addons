@@ -1,6 +1,6 @@
-# Spesifikasi draft — odoo-testcontainers
+# Spesifikasi — odoo-testcontainers
 
-Status: DRAFT; persetujuan sebelumnya tidak menyetujui penyelarasan atau perubahan kebutuhan ini. Task: `agent`. Sumber kebutuhan: `.runtime/prompt.md`; `.runtime/intent.md` tidak diubah. Lokasi source `.agents/skills/odoo-testcontainers/`; PostgreSQL 10 pada contoh prompt. Browser test dikecualikan Owner; Docker sintetis diizinkan.
+Status: disetujui Owner, termasuk seluruh cakupan. Task: `agent`. Sumber kebutuhan: `.runtime/prompt.md`; `.runtime/intent.md` tidak diubah. Lokasi source `.agents/skills/odoo-testcontainers/`; default Odoo 13/PostgreSQL 10. Docker sintetis, build dan pull diizinkan. Browser test dan verifikasi HttpCase dikecualikan: NOT RUN; dukungan HttpCase tetap dalam cakupan.
 
 ## Tujuan dan cakupan
 Skill portabel beserta CLI mandiri untuk menjalankan pengujian addon Odoo 13 Community yang terisolasi memakai Testcontainers, PostgreSQL dan tes native Odoo. Dukungan versi lain hanya melalui profil dan baru diklaim setelah diverifikasi. Seluruh kemampuan dan deliverable prompt §§4–19 dan 21–22 tetap dalam cakupan usulan; tidak ada penyempitan diam-diam.
@@ -22,25 +22,21 @@ Skill portabel beserta CLI mandiri untuk menjalankan pengujian addon Odoo 13 Com
 - Output/log addon bisa mengandung rahasia dan dapat memalsukan ringkasan; redaksi serta tingkat kepercayaan bukti harus dinyatakan. Ketidakpastian counts, cleanup dan timeout daemon harus fail-closed dan direkonsiliasi.
 - Panduan Odoo: tes native harus didaftarkan untuk discovery Odoo 13, test class/tag relevan diverifikasi terhadap versi; hanya modul terinstal dapat menjalankan tes. `HttpCase` browser memerlukan dependensi browser, tidak dibuktikan instalasi addon. Manifest demo harus sesuai konvensi dan deklarasi dependensi.
 
-## Inventaris implementasi aktual (inspeksi statis, bukan hasil uji)
-- Seluruh source skill belum terlacak Git. `SKILL.md` masih menunjuk `.agent/skills/` dan memuat hasil historis; lokasi aktual mengikuti prompt `.agents/skills/`.
-- `scripts/run_test.py` hanya menerima install/integration/upgrade, baseline direktori, bukan Git ref; smoke/security, opsi tag dan retry belum tersedia. Upgrade belum dapat PASS karena efek migrasi belum dibuktikan; semua hasil sukses akhir diblokir `trusted=False`, walaupun bukti provisional dapat berbeda. Kode menggunakan arsip addon dalam container, bukan mount read-only.
-- Doctor memeriksa sebagian prasyarat, belum memory, seluruh konfigurasi/kompatibilitas PostgreSQL; konfigurasi hanya subset dan hard-coded Odoo 13/PostgreSQL 10, belum profil versi. Network internal dan limit resource hard-coded; label project/git-branch belum diterapkan.
-- Cleanup manual sengaja dinonaktifkan, `--keep-on-failure` ditolak; timeout/cleanup abnormal dan kepemilikan belum terbukti. Laporan memakai JUnit sintetis tingkat sesi dan placeholder log, bukan log teredaksi; katalog diagnosis/fingerprint/retry dan provenance lengkap belum ada.
-- Struktur yang diminta belum lengkap: README, CHANGELOG, pyproject, bootstrap, diagnose, konfigurasi profil, template dan references tidak ditemukan. Unit/integration ada namun tidak dijalankan pada analisis ini. Klaim 33 unit dan 2 skip dalam SKILL.md adalah historis, bukan status terkini.
+## Status implementasi
+Implementasi berkembang; inventaris statis sebelumnya usang. Inspeksi source dan jalankan verifikasi ulang sebelum menyimpulkan kemampuan atau kelengkapan. Hasil historis bukan hasil terkini.
 
 ## Inkonsistensi yang ditemukan sebelum penyelarasan draft ini
 - AC-01 masih meminta persetujuan penyimpangan lokasi tanpa menyebut path terbaru; source `.agents/skills/` kini sesuai prompt, sementara instalasi agent tetap perlu diverifikasi.
 - Test plan menyatakan kasus selain U08 NOT RUN hingga ada bukti; laporan independen dan developer mencatat hasil parsial nyata, bukan kelulusan seluruh U01–U07. Status kasus perlu direkonsiliasi tanpa menghapus kegagalan atau mengklaim penerimaan.
 - Sebelum penyelarasan, U07 meminta verifikasi HttpCase dan U08 mengusulkan browser test. Owner kini mengecualikan keduanya; statusnya NOT RUN, bukan PASS. Pengecualian verifikasi tidak menghapus kebutuhan dukungan HttpCase dalam prompt; keputusan gate dan waiver tidak diasumsikan.
-- Test plan meminta izin eksplisit sebelum uji, sementara Docker sintetis sudah diizinkan; cakupan unduhan/build dan batas resource masih perlu klarifikasi. Laporan probe lama memakai `.agent/`; perintah historis tidak otomatis berlaku pada path baru.
+- Docker sintetis, unduhan dan build kini diizinkan; batas resource masih perlu klarifikasi. Laporan probe lama memakai `.agent/`; perintah historis tidak otomatis berlaku pada path baru.
 
 ## Keputusan Owner terbaru
 - Seluruh cakupan dikerjakan sekaligus.
 - Unduhan image dan build Docker diizinkan; default Odoo 13 dan PostgreSQL 10. Batas CPU, memori dan concurrency belum ditentukan.
 - Instalasi dan discovery skill mendukung Hermes dan Codex; verifikasi aktual tetap diperlukan.
 
-## Pertanyaan untuk Owner sebelum persetujuan
+## Parameter operasional yang masih terbuka
 1. Apakah ada image atau digest wajib selain default versi Odoo 13 dan PostgreSQL 10?
 2. Apakah ada batas CPU, memori, concurrency atau waktu untuk Docker?
 3. Bagaimana kebijakan trust addon/config, baseline Git, retensi laporan dan dukungan DevPod/Coder?

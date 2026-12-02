@@ -167,7 +167,7 @@ def evaluate(exit_code, log, mode, state=None, module=None, trusted=False, log_c
             return 'UNKNOWN_ERROR'
         if any(int(failures) for failures, _ in summaries):
             return 'TEST_ASSERTION_FAILED'
-    if trusted and state == 'installed' and 'odoo.modules.loading: Modules loaded.' in log and not re.search(r' (?:ERROR|CRITICAL) ', log):
+    if exit_code == 0 and trusted and state == 'installed' and 'odoo.modules.loading: Modules loaded.' in log and not re.search(r' (?:ERROR|CRITICAL) ', log):
         if mode == 'install':
             return 'PASS'
         if 'odoo.service.server: All post-tested in ' not in log:

@@ -1,6 +1,6 @@
-# Kriteria penerimaan draft — task agent
+# Kriteria penerimaan — task agent
 
-Status: DRAFT, belum disetujui Owner. Browser test dikecualikan oleh keputusan Owner sebelumnya. Hasil historis tidak menetapkan status saat ini; seluruh AC menunggu verifikasi ulang dan keputusan Owner. Prompt terbaru sumber kebutuhan.
+Status: disetujui Owner. Persetujuan dokumen bukan penerimaan implementasi; hasil historis tidak menetapkan status saat ini dan AC tetap memerlukan verifikasi. Browser test dan verifikasi HttpCase dikecualikan: NOT RUN, bukan PASS; dukungan HttpCase tetap dalam cakupan. Prompt terbaru sumber kebutuhan.
 
 - AC-01: Distribusi skill, struktur, frontmatter, dokumentasi progresif, CLI dan setup sesuai prompt; runner bekerja tanpa agent; konvensi Hermes/Codex diverifikasi. Source berada di `.agents/skills/odoo-testcontainers/` sesuai prompt; penyimpangan struktur yang diperlukan didokumentasikan dan diputuskan Owner.
 - AC-02: Doctor mengembalikan JSON dan exit code bermakna; validasi wajib gagal menghentikan provisioning. Discovery dan konfigurasi aman, tidak mengeksekusi manifest, mematuhi prioritas, tidak menebak versi tidak pasti.
