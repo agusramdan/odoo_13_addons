@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -e
 
+if [ -n "$OPENAI_API_BASE" ]; then
+  mkdir -p "$HOME/.codex"
+  cat <<EOF > "$HOME/.codex/config.toml"
+model = "gpt-5-codex"
+model_provider = "litellm"
+
+[model_providers.litellm]
+name = "LiteLLM"
+base_url = "${OPENAI_API_BASE}"
+env_key = "OPENAI_API_KEY"
+EOF
+fi
+
 echo "=== 1. Setup Docker Socket & SSH Known Hosts ==="
 sudo chmod 666 /var/run/docker.sock 2>/dev/null || true
 
@@ -66,6 +79,7 @@ Status: [draft | approved | dropped]
 
 ## Out of Scope
 - Pembatasan enforcement melalui RPC/ORM langsung
+- Production Code Testing
 - [Daftar tegas hal-hal yang TIDAK akan dikerjakan pada iterasi ini]
 
 ## Open Questions
@@ -100,6 +114,19 @@ if [ -d "/workspace/.agents/skills" ]; then
 else
   echo "Direktori .agents/skills tidak ditemukan; lewati trust proyek."
 fi
+
+COPILOT_AGENTS=/workspace/.agents/skills
+HERMES_PROFILE_AGENT=/home/${USERNAME}/.hermes/profiles
+
+for src in "${COPILOT_AGENTS}"/*.agent.md; do
+  [ -e "$src" ] || continue
+  role="$(basename "$src" .agent.md)"
+  dest_dir="${HERMES_PROFILE_AGENT}/${role}-agent"
+
+  mkdir -p "$dest_dir"
+  cp "$src" "${dest_dir}/SOUL.md"
+done
+
 
 # Generate .vscode/launch.json otomatis jika belum ada
 if [ ! -f /workspace/.vscode/launch.json ]; then
@@ -136,25 +163,26 @@ sudo ln -sf /workspace/.devcontainer/odoo-ctl.sh /usr/local/bin/odoo-ctl
 echo "=== 5. Inisialisasi Graphify & Knowledge Graph ==="
 cd /workspace
 
-# Daftarkan skill Graphify ke Hermes Agent
-#graphify hermes install || graphify agents install || true
 
-#if [ -d "/workspace/.git" ]; then
-#  # Abaikan folder graphify-out secara lokal tanpa mengubah .gitignore repo
-#  mkdir -p /workspace/.git/info
-#  grep -qxF "graphify-out/" /workspace/.git/info/exclude 2>/dev/null || echo "graphify-out/" >> /workspace/.git/info/exclude
-#
-#  # Bangun knowledge graph awal hanya jika belum ada
-#  if [ ! -f "/workspace/graphify-out/graph.json" ]; then
-#    echo "Membangun initial knowledge graph (0-token AST mode)..."
-#    graphify /workspace --no-llm || true
-#  else
-#    echo "Knowledge graph sudah tersedia di /workspace/graphify-out/graph.json"
-#  fi
-#
-#  # Pasang post-commit hook agar graph update inkremental setiap commit
-#  graphify hook install 2>/dev/null || true
-#fi
+# Daftarkan skill Graphify ke Hermes Agent
+graphify hermes install || graphify agents install || true
+
+if [ -d "/workspace/.git" ]; then
+ # Abaikan folder graphify-out secara lokal tanpa mengubah .gitignore repo
+ mkdir -p /workspace/.git/info
+ grep -qxF "graphify-out/" /workspace/.git/info/exclude 2>/dev/null || echo "graphify-out/" >> /workspace/.git/info/exclude
+
+ # Bangun knowledge graph awal hanya jika belum ada
+ if [ ! -f "/workspace/graphify-out/graph.json" ]; then
+   echo "Membangun initial knowledge graph (0-token AST mode)..."
+   graphify /workspace --no-llm || true
+ else
+   echo "Knowledge graph sudah tersedia di /workspace/graphify-out/graph.json"
+ fi
+
+ # Pasang post-commit hook agar graph update inkremental setiap commit
+ graphify hook install 2>/dev/null || true
+fi
 
 echo "=== Workspace Siap! ==="
 echo "URL Live Demo: https://${DEVPOD_WORKSPACE_ID}.dev.agusramdan.web.id"

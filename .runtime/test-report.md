@@ -1,77 +1,40 @@
-# Laporan tester — service-1
+---
+iteration: 1
+max_iterations: 3
+status: BLOCKED
+escalation_target: developer
+---
 
-## Pemeriksaan dan draft waiver 2026-12-01
+# Laporan pengujian service-test
 
-- Bukti aktual, item NOT RUN, risiko dan prosedur handoff: `.runtime/draft-waiver-service-1.md`. Draft belum disetujui; task follow-up terpisah belum dibuat, keputusan tahap 4 belum ada.
-- Python 3.14.10: unit offline runner integrasi 43 OK, runner browser 29 OK; keluaran RUN/EVIDENCE/cleanup browser berasal dari mock. Bukan integrasi, browser atau UAT aktual. `git diff --check` exit 0.
-- Ledger resmi `0`, mode 0600; `/workspace` dan `.runtime` 0755. Tidak ada reservasi atau percobaan. Guard integrasi dan controller browser tetap memblokir. I1–I4, T1–T2 sebagai gate, B1–B2, U1 tetap NOT RUN. Unit addon resmi tidak dijalankan ulang; provenance/paritas image dan dependensi belum terverifikasi.
+**Keputusan: BLOCKED.** Review iterasi 1 masih `CHANGES_REQUESTED`; TASK-007 mensyaratkan `APPROVED` sebelum integrasi dan E2E. Unit lulus tidak membuktikan kriteria runtime. Tidak ada kegagalan runtime yang diamati karena runtime tidak dijalankan.
 
-## Verifikasi lanjutan
+## Hasil aktual dan kesiapan non-invasif
 
-- Ledger resmi tetap `0`, mode 0600; `/workspace` dan `.runtime` sekarang 0755. Tidak ada reservasi atau percobaan integrasi/browser. Batas gabungan tiga tetap utuh.
-- Probe Docker sintetis `8c7408a05dc54a35b3cdcbe7ef9bb882`: kedua helper secret menulis file pada tmpfs container Odoo tanpa jaringan, mode 0600; container dihapus dan `docker inspect` memastikan tidak ada. Tidak mencetak isi secret. Ini bukti lifecycle tmpfs sintetis normal saja, bukan lifecycle PostgreSQL/Odoo terintegrasi, kondisi error/interupsi, atau penghapusan fisik storage daemon. Label task tidak menyisakan container, volume atau network. Transfer terdahulu hanya snapshot sintetis; transfer kandidat lengkap belum terbukti.
-- Browser `--uat` tetap diblokir di `run.py`; adapter bukan controller. Integrasi tetap diblokir eksplisit pada `run` dan `_run`. Jangan hilangkan guard: binding kandidat/selector/ledger, copy terverifikasi, error dan cleanup end-to-end masih memerlukan implementasi dan pengujian terintegrasi. Image browser belum memenuhi dependensi Python kandidat.
-- Offline unittest browser 26 OK, integration runner 40 OK; output RUN/EVIDENCE/cleanup pada tes browser berasal dari mock, bukan Docker browser nyata. Bukan bukti UAT.
-- HEAD `18d572a6afd53f60627f0bf915882bda29d77742`; hash daftar 41 file kandidat `12ca241f125a551b38b76e658124d2249138c4abb4fe3144b80d9b07e008a330`, sama pada dua observasi, berbeda dari laporan snapshot historis. Bukan snapshot lengkap/immutable; dependensi transitif dan input runtime belum dibind. Image lokal Odoo dan PostgreSQL masih ID yang tercatat di bawah; provenance dan closure belum dibuktikan.
-- Skill `.agents/skills/odoo-uat/SKILL.md` tidak tersedia; crosswalk mencatat gap B1/B2, I3, T1/T2, oracle OIDC dan sanitasi log. Prasyarat belum terpenuhi; I1–I4, T1–T2 sebagai gate, B1–B2, U1 tetap NOT RUN. Perbaikan: pulihkan workflow UAT yang diwajibkan; lengkapi snapshot seluruh input dan audit image/dependensi; selesaikan crosswalk/oracle serta fixture; verifikasi controller dan transfer/cleanup pada lifecycle sintetis termasuk kegagalan sebelum mempertimbangkan run dan reservasi.
+- Branch `service`, HEAD `b7b965002426e97d0f08bd5da4483ec8d5737232`; working tree sudah memiliki perubahan sebelumnya. Python virtualenv: 3.14.10; Docker CLI: 29.10.1. Versi CLI bukan bukti kesiapan daemon.
+- `PYTHONDONTWRITEBYTECODE=1 /home/dev/.hermes/cache/scratch/service-test-venv/bin/python -m unittest discover -s .agents/skills/odoo-testcontainers/tests/unit -q`: exit 0, **87 tes OK**, 13,086 detik. Tes unit/mock bukan bukti Odoo, browser, isolasi atau cleanup nyata.
+- `PYTHONDONTWRITEBYTECODE=1 /home/dev/.hermes/cache/scratch/service-test-venv/bin/python -m coverage --version`: `No module named coverage`. Coverage per modul **tidak diketahui**, bukan bukti di bawah 80%; waiver coverage sah belum terbukti.
+- Tidak menjalankan doctor, akses daemon, provisioning, integrasi, DB, browser, atau cleanup. Tidak ada container dibuat oleh pengujian ini; kondisi resource lain tidak diperiksa. Kapasitas host daemon, sumber/digest image yang disahkan administrator, origin addon/dependensi aktual dan cleanup tetap belum diverifikasi dalam pengujian ini.
+- Owner menyatakan sumber image tepercaya; pernyataan itu **bukan verifikasi independen** provenance, signature, digest, atau hubungan image–daemon. Rincian observasi sebelumnya dalam `dev-notes.md` bukan bukti runtime pengujian ini.
 
-## Pemeriksaan controller dan transfer terbaru
+## Matriks penerimaan
 
-- TDD offline: fixture ledger resmi di luar direktori task gagal pada batas lokasi adapter, lalu lulus setelah syarat lokasi diganti dengan path absolut; `reserve_attempt` tetap memeriksa ancestor dan ledger. Browser suite 26 OK, integration runner suite 40 OK; keluaran browser adalah mock, bukan browser aktual.
-- Probe Docker sintetis `71de83537f6147e0b9c88f9d0b09ded0`: `source_volume` memakai image lokal Odoo ID `sha256:487514270bff6f4a37cfb7532a2f513cfca7ea4ce996f628c6d9edd4502be2a6`; hash readback cocok, helper dan volume diperiksa terhapus. Tidak membuktikan transfer semua kandidat atau lifecycle lengkap. Cleanup secret aktual belum diuji; guard integrasi tetap aktif.
-- Review keamanan: adapter belum controller terintegrasi; konfigurasi saja belum membuktikan otorisasi ledger resmi, selector, batas tiga, atau snapshot terkini. `--uat` tetap diblokir. Jalur copy browser belum diverifikasi integritas saat transfer; output addon dapat memalsukan bukti. Tidak mengaktifkan controller atau melemahkan guard.
-- `/workspace` dan `.runtime` mode 0775, grup 1001; administrator harus mengonfirmasi keanggotaan/kepercayaan grup dan menentukan solusi aman. Izin tidak diubah. Ledger resmi tidak disentuh; tidak ada reservasi, integrasi, browser atau UAT. Seluruh blocker image/dependensi dan oracle sebelumnya tetap berlaku.
+Nomor AC mengikuti urutan butir `.runtime/acceptance-criteria.md:5-12` sebagaimana pemetaan plan; bukan ID asli dokumen.
 
-## Preflight lanjutan
+| AC | Status | Bukti / kekurangan |
+|---|---|---|
+| 1 | BLOCKED | 87 unit OK; instalasi dan test native nyata NOT RUN. |
+| 2 | BLOCKED | HttpCase dan Chromium nyata NOT RUN; identitas/hasil browser belum dibuktikan. |
+| 3 | BLOCKED | Origin addon dan dependensi yang dimuat belum diverifikasi; identitas/digest image belum disahkan administrator untuk sesi. |
+| 4 | BLOCKED | Bukti kapasitas daemon dan sumber/digest image oleh administrator belum tersedia untuk sesi ini. |
+| 5 | BLOCKED | Exit dan hasil unit konsisten; konsistensi hasil runtime, kasus negatif dan cleanup belum diuji. |
+| 6 | BLOCKED | Dua sesi paralel, isolasi dan cleanup nyata NOT RUN. |
+| 7 | BLOCKED | Hanya ringkasan aman disimpan di laporan ini; perilaku runtime dan retensi belum diverifikasi. |
+| 8 | BLOCKED | Bukti eksekusi nyata, origin, isolasi dan cleanup belum tersedia; unit tidak menggantikannya. |
 
-- Binding persiapan baru `/home/dev/.hermes/cache/scratch/service-1-bind-mmdzrq8a`: 41 file addon, SHA-256 isi/nama `83f0f33a3bcd35b79dda45d3834221da0c5ef3c5c6ebe5920b6fb87549782c3b`, cocok sumber sebelum/sesudah dan salinan; `tree_hash` salinan `972d97d1fc80bb8f65d2d13aef0117e4eb67a762c4a92fa553806cd508918072`. Salinan belum immutable; metadata sumber, dependensi dan stabilitas pada saat eksekusi belum terikat. Snapshot historis tidak berlaku untuk kandidat ini.
-- Pemeriksaan runner offline: `python3 -m unittest discover -s .agents/skills/odoo-browser-test/tests -q` 26 OK; `python3 -m unittest discover -s .agents/skills/odoo-integration-test/tests -q` 37 OK. Output RUN/EVIDENCE pada tes browser adalah fixture mock, bukan Docker/browser aktual. Tes tersebut bukan verifikasi lifecycle atau controller nyata.
-- Guard integrasi tetap memblokir sebelum reservasi: integritas transfer Docker dan pembersihan secret belum diverifikasi; tes `test_run_blocks_before_reserving_attempt_when_transfer_unverified` menegaskan guard. Adapter browser bukan controller; tetap menuntut ledger pada direktori task state, berbeda dari ledger resmi. `/workspace` dan `.runtime` mode 0775 menyalahi pemeriksaan ancestor ledger. Menghapus guard atau memindahkan ledger akan melemahkan kontrol; tidak dilakukan. Solusi perlu implementasi dan pembuktian lifecycle/controller terintegrasi, serta penyelesaian izin aman tanpa mengubah kepemilikan atau kontrol secara spekulatif.
-- `odoo-uat/SKILL.md` yang diwajibkan test-plan tidak tersedia. Image lokal Odoo/PostgreSQL teridentifikasi tetapi provenance, closure dan runtime belum diverifikasi; fixture lintas HTTP, gap crosswalk, oracle OIDC dan sanitasi log masih terbuka. Tidak aman menjalankan integrasi/browser sebelum seluruh prasyarat tersebut terpenuhi.
-- Ledger resmi masih `0`, mode 0600; tiga percobaan gabungan tersisa. Tidak ada reservasi atau integrasi/browser/UAT; I1–I4, T1–T2 sebagai gate, B1–B2 dan U1 tetap NOT RUN. Docker read-only tidak menemukan container/network berlabel task; tidak ada resource run dibuat atau cleanup diklaim. Tidak ada intent, runner atau tes diubah.
+## Penyebab dan tindak lanjut
 
-## Preflight terbaru
-
-- Owner mengotorisasi working tree saat ini, menyatakan tidak ada percobaan sebelumnya, dan menetapkan ledger resmi `/workspace/.runtime/service-1-attempts.ledger`; batas tiga percobaan gabungan. Ledger mode 0600 berisi `0\n`, tetap tidak diubah; sisa 3. Tidak ada integration/browser dijalankan atau reservasi dibuat.
-- Snapshot baru `/home/dev/.hermes/cache/scratch/service-1-snapshot-lr5y9s67`: 41 file addon terlacak/tidak terlacak; hash byte sumber `c3f840bc150887fcc2e3dd42edde4096375bff766950ba663fb3f5353407713a`; `tree_hash` runner `2a62641e3b4756f6149e227fe4f8eae4a5c1f71b6399f3176511a91d559fd630`. Salinan cocok dengan sumber sebelum/sesudah penyalinan; snapshot scratch belum immutable, harus diverifikasi ulang sebelum dipakai. Ini menggantikan snapshot lama, bukan bukti candidate runtime.
-- Closure manifest langsung: `base`, `web`, `mail`, `base_setup` adalah dependensi Odoo bawaan; Python `jwt`, `cryptography`. Closure transitif, versi dan provenance dalam image belum diverifikasi; tidak mengunduh atau memasang dependensi. Docker daemon tersedia; ID image lokal tetap seperti bagian historis di bawah, bukan bukti kompatibilitas atau keamanan image.
-- Runner integrasi resmi `run_odoo13_docker.py` menolak eksekusi pada `run` dan `_run`: `Docker transfer integrity and secret cleanup are not verified; execution disabled`. Jangan menghapus guard. Ledger juga akan ditolak `reserve_attempt`: `/workspace` dan `/workspace/.runtime` mode 0775, sedangkan semua direktori leluhur harus tidak group/world-writable. Mengubah izin direktori bersama bukan perbaikan aman yang diasumsikan terotorisasi.
-- Browser `--uat` tetap diblokir: controller resmi terverifikasi belum tersedia; adapter mensyaratkan ledger pada task state, bukan lokasi resmi. Tes offline controller/runner browser: `python3 -m unittest discover -s .agents/skills/odoo-browser-test/tests -v`, 26 lulus; semuanya pemeriksaan fixture/mock, bukan bukti controller terintegrasi atau browser nyata. Dependency eksternal addon juga ditolak runner browser tanpa sumber terverifikasi.
-- Pemeriksaan Docker read-only atas container, network, volume berlabel `hermes.uat.task=service-1`: tidak ada ID. Tidak ada resource disposable dibuat pada preflight ini; tidak ada cleanup yang perlu diklaim. Sanitasi log runtime, ownership dan cleanup aktual belum terbukti. Jangan membersihkan resource asing berdasarkan nama.
-- I1–I4, B1–B2, U1 **NOT RUN**; T1/T2 sebagai gate tetap **NOT RUN**. Gap oracle/crosswalk, URL standar independen, fixture browser lintas transaksi dan image/dependensi tetap terbuka. Tidak ada penerimaan Owner yang disimpulkan. Resolusi membutuhkan runner resmi yang diperbaiki dan diverifikasi, controller yang mengikat ledger resmi tanpa bypass, direktori ledger tepercaya dengan perubahan izin yang diotorisasi, closure/image dan seluruh prasyarat test-plan diverifikasi.
-
-## Otorisasi dan snapshot kandidat
-
-- Owner kemudian menyatakan `working tree di otorisasi`. Snapshot persiapan 41 file terlacak/tidak terlacak addon `amr_resource` di `/home/dev/.hermes/cache/scratch/service-1-candidate-snapshot`; hash daftar file `3c5b07e7cd63c4264a0983858585baddc5a585098925f9074db85ce0b29b198f`, sama dengan observasi working tree sebelumnya; hash `tree_hash` runner `3518fb6eb1c1a74f92d3432a43219e56d3569dd5be137b0b542c79c2094b70f4`. Snapshot sementara, belum immutable, tidak mencakup sibling dependencies; harus diverifikasi kembali sebelum digunakan. Otorisasi working tree bukan bukti kelengkapan snapshot, dependensi atau kesiapan runner.
-- Catatan historis di bawah yang menyebut kandidat belum disetujui mendahului konfirmasi ini. Blocker lain tetap berlaku; tidak ada percobaan dijalankan.
-
-## Persiapan ledger dan preflight service-1
-
-- Owner mengonfirmasi ledger resmi di `.runtime` dan tidak ada percobaan integrasi/browser sebelumnya. Ledger `.runtime/service-1-attempts.ledger` dibuat eksklusif, mode 0600, nilai `0`; batas sementara tiga percobaan gabungan, tanpa reset. Belum ada percobaan dimulai.
-- Identitas observasi kandidat **belum disetujui**: HEAD `18d572a6afd53f60627f0bf915882bda29d77742`; SHA-256 `3c5b07e7cd63c4264a0983858585baddc5a585098925f9074db85ce0b29b198f` dari keluaran `git ls-files -z --cached --others --exclude-standard -- amr_resource | sort -z | xargs -0 sha256sum | sha256sum`. Ini hash daftar file addon termasuk tes, bukan snapshot immutable, bukan hash tree runner atau hash semua dependensi. Working tree dapat berubah; persetujuan kandidat dan snapshot runner belum ada.
-- Docker daemon tersedia; image lokal `odoo:13.0` ID `sha256:487514270bff6f4a37cfb7532a2f513cfca7ea4ce996f628c6d9edd4502be2a6`, `postgres:10` ID `sha256:b2baf8998630663d21370da06387c950e587071bdd307ee34e661cdcc7442bcc`. Provenance, dependensi dan konfigurasi disposable belum diverifikasi; belum ada database atau container dibuat.
-- Browser runner `scripts/run.py` memblokir `--uat` tanpa controller terverifikasi. `uat_adapter.py` mewajibkan ledger di direktori task state, bertentangan dengan lokasi resmi `.runtime`; jangan memindah, menyalin, me-reset, atau melewati kontrol. Skill `odoo-uat` yang diwajibkan test-plan tidak ditemukan di `.agents/skills/odoo-uat/SKILL.md`. Image browser standar tidak menyediakan PyJWT; dependensi belum diverifikasi.
-- I1–I4, T1–T2 sebagai gate, B1–B2, U1 **NOT RUN**. Blocker lain: otorisasi eksplisit snapshot kandidat, fixture/browser lintas transaksi dan selector, gap oracle/crosswalk dan standar OIDC independen, pemeriksaan aman log, image/dependensi, bukti cleanup dan controller bersama. Verifikasi seluruh prasyarat sebelum reservasi dan eksekusi; tidak ada klaim penerimaan.
-
-## Pembaruan terkini
-
-- Runner unit `.agents/skills/odoo-unit-test/scripts/run_tests_in_docker.sh --coverage --addon /workspace/amr_resource`: 67 passed, 3 warnings, coverage 73%; Python 3.7.3, image ID `204d6aa64c4a`. Termasuk assertion dokumentasi batas policy/kunci; unit mock bukan bukti ORM, browser atau UAT.
-- Owner memutuskan penjelasan policy/kunci cukup di dokumentasi. README diperbarui. Assertion sanitasi pesan respons non-objek/issuer salah disiapkan untuk integrasi; belum dijalankan.
-- Integrasi, browser dan UAT tetap NOT RUN: prasyarat test-plan, termasuk kandidat terikat, review, otorisasi, lingkungan disposable dan ledger/riwayat, belum diverifikasi. Klarifikasi Owner tentang batas percobaan masih diperlukan; oracle URL standar independen masih perlu diverifikasi.
-
-## Riwayat sebelumnya
-
-- Kandidat yang diperiksa: HEAD `18d572a6afd53f60627f0bf915882bda29d77742`; bukan bukti kandidat disetujui. Working tree mengubah `.runtime/intent.md` (status draft menjadi approved); intent tidak diubah tester. Hash gabungan daftar `sha256sum` file terlacak `amr_resource`: `4ffe41f2d1a2a6f5792519945980df9c1fec8f5586bda9d15dde3bab0add1528`.
-- Bukti review tahap ini, kandidat terikat, otorisasi/riwayat percobaan, ledger penghitung resmi dan controller browser bersama tidak ditemukan/terverifikasi. Batas konservatif tiga percobaan gabungan; sisa percobaan tidak diketahui. Tidak membuat/reset ledger, tidak menjalankan integration/browser/UAT, tidak mengklaim penerimaan Owner. Dokumen spesifikasi menyatakan persetujuan kriteria, bukan penerimaan implementasi.
-- Registrasi statis `amr_resource/tests/__init__.py` mengimpor `test_discovery`, `test_lifecycle`, `test_browser`; itu bukan bukti koleksi atau eksekusi Odoo. `test_discovery.py` memuat tiga metode integrasi; browser `test_discovery_visibility` memakai `browser_js`. Belum ada crosswalk lengkap setiap assertion terhadap oracle.
-- T1/T2: **NOT RUN sebagai gate**. Pemeriksaan unit tambahan saja: 10 tes `test_transport` dan `test_discovery` PASS, termasuk lima tes masing-masing. Tidak membuktikan seluruh T1/T2: belum ada seluruh kombinasi DNS campuran, redirect, timeout, batas ukuran, maupun URL issuer tanpa path; transport aksi dimock. Tes URL mencakup issuer dengan path/trailing slash saja; kesesuaian standar dan sumber independen belum diverifikasi.
-- Perintah tambahan aktual (exit 0; 10 tes, 0.180s):
-
-```sh
-docker run --rm --network none --read-only --mount type=bind,src=/home/ubuntu/.devpod/agent/contexts/default/workspaces/service-1/content,dst=/workspace,readonly --workdir /workspace/amr_resource/tests/unit --entrypoint python3 unittest:odoo13-python373 -B -c 'import sys; sys.path.insert(0,"/opt/odoo-unit-test/scripts"); from isolation import install, self_check; install(); self_check(); import unittest; suite=unittest.defaultTestLoader.loadTestsFromNames(["test_transport", "test_discovery"]); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())'
-```
-
-- Runtime tambahan: image tag `unittest:odoo13-python373`, ID `aa04c5d0074d`; Python 3.7.3, pytest 7.4.4, PyJWT 2.8.0, cryptography 39.0.2, coverage 7.2.7. Paritas image terhadap Dockerfile/lock belum diverifikasi; ini bukan runner unit wajib, bukan coverage, bukan Odoo ORM atau UAT. Runner wajib belum dijalankan.
-- I1, I2, I3, I4: **NOT RUN**; memerlukan prasyarat kandidat, review, ledger, riwayat, batas percobaan, lingkungan disposable dan pemetaan oracle. Tidak ada resource integrasi dibuat.
-- B1, B2: **NOT RUN**; controller dan ledger bersama belum terverifikasi. U1: **NOT RUN**; tidak ada observasi pengguna atau keputusan penerimaan Owner.
-- Pemeriksaan statis menunjukkan aksi mengumpulkan semua field endpoint invalid sebelum `write`; ini bukan hasil integrasi. Pada saat laporan historis ini dibuat, lokasi penjelasan policy/kunci masih menunggu klarifikasi; keputusan terbaru tercatat di atas.
+- Developer: selesaikan temuan review `CRIT-001` (origin aktual, hasil test terpilih dan bukti browser), `CRIT-002` (TDD dan coverage per modul atau waiver owner sah), serta `MAJ-001` (lifecycle dan keamanan). TASK-001 pada `dev-notes.md` masih BLOCKED; pertahankan fail-closed.
+- Reviewer: review ulang setelah perbaikan; tester menunggu `APPROVED`. Tidak ada klaim perbaikan terverifikasi dalam laporan ini.
+- Administrator/owner: sebelum integrasi, verifikasi kapasitas host daemon, sumber dan digest image serta kecocokannya dengan identitas yang dipakai; berikan otorisasi Docker eksplisit. Pernyataan trust owner saja tidak menggantikannya.
+- Tester: setelah seluruh gerbang terpenuhi, jalankan matriks TASK-007 terisolasi, termasuk kontrol negatif, dua sesi bersamaan dan verifikasi cleanup; laporkan hasil aktual dan ketidakpastian tanpa menyimpan log mentah atau screenshot.

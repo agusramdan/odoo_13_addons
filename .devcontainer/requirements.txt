@@ -4,10 +4,18 @@
 # amr_oidc: PyJWT (imported as jwt) and cryptography.
 # amr_resource / amr_service_client: PyJWT and requests.
 # Werkzeug version matches Odoo 13.0's Linux requirements.
-# amr_sentry: sentry-sdk.
-PyJWT==2.8.0
+
+# Note: requests and Werkzeug (0.16.1) are already provided by the Odoo 13.0 base image.
+
+# amr_oidc / amr_resource / amr_service_client: JWT (RS256/HS256) & X.509/JWK crypto
+PyJWT[crypto]==2.8.0
 cryptography==39.0.2
-sentry-sdk==2.73.0
+
+# Transitive C-extension pins compatible with CPython 3.8.10 & cryptography 39.0.2
 cffi==1.15.1
 pycparser==2.21
+
+sentry-sdk==2.73.0
+
+# PDF form manipulation
 pdfrw2==0.5.0

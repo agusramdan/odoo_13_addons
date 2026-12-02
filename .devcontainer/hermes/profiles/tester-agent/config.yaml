@@ -1,6 +1,6 @@
 model:
-  provider: litellm
-  model: tester-litellm
+  provider: openaicompatible
+  default: tester-nine
   temperature: 0.2
   max_output_tokens: 8192
   max_input_tokens: 250000
@@ -95,7 +95,7 @@ delegation:
   max_iterations: 250
 skills:
   auto_load:
-    - odoo-unit-test 
+    - odoo-testcontainers
   creation_nudge_interval: 15
 approvals:
   mode: 'off'
