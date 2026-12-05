@@ -1,0 +1,16 @@
+{
+  "run_id": "3dcc8a74980446caa435ade413ba0942",
+  "result": "UNKNOWN_ERROR",
+  "cleanup": "PASS",
+  "phase": "target_evaluated",
+  "provisional_evidence": "NOT_VERIFIED",
+  "mode": "integration",
+  "odoo_version": "13",
+  "postgres_version": "10",
+  "native_test_count": null,
+  "duration_seconds": 14.37,
+  "trusted_addons": false,
+  "odoo_image_id": "sha256:487514270bff6f4a37cfb7532a2f513cfca7ea4ce996f628c6d9edd4502be2a6",
+  "postgres_image_id": "sha256:b2baf8998630663d21370da06387c950e587071bdd307ee34e661cdcc7442bcc",
+  "addon_archive_id": "sha256:c82b2209aa0a68e918879e15103e052b8b95b97bb1f946937c7f9c91c0d22811"
+}
