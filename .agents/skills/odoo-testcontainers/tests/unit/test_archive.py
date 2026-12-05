@@ -26,7 +26,9 @@ class ArchiveTests(unittest.TestCase):
             with tarfile.open(fileobj=io.BytesIO(addon_archive(root, 'demo'))) as tar:
                 self.assertEqual(tar.getnames(), ['demo', 'demo/__manifest__.py'])
                 self.assertTrue(all(m.isfile() or m.isdir() for m in tar))
-            (addon / 'escape').symlink_to('/etc/passwd')
+            fixture = root / 'outside.txt'
+            fixture.write_text('fixture')
+            (addon / 'escape').symlink_to(fixture)
             with self.assertRaises(ValueError):
                 addon_archive(root, 'demo')
             with self.assertRaises(ValueError):

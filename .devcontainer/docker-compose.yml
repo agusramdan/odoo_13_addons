@@ -58,10 +58,13 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.hermes
+      args:
+        DOCKER_GID: ${DOCKER_GID:-999}
     restart: unless-stopped
     user: "1000:1000"
-    depends_on:
-      - odoo
+    group_add:
+      - "${DOCKER_GID:-999}"
+    shm_size: "1gb"
     env_file:
       - path: /opt/devpod-infra/dev.env
         required: false
@@ -72,16 +75,18 @@ services:
       - PGHOST=db
       - PGUSER=odoo
       - PGPASSWORD=odoo
+      - DOCKER_ODOO_VERSION=${DOCKER_ODOO_VERSION:-13.0}
+      - DOCKER_POSTGRES_VERSION=${DOCKER_POSTGRES_VERSION:-10}
+      - DOCKER_PYTHON_VERSION=${DOCKER_PYTHON_VERSION:-3.7.3}
     volumes:
       - ..:/workspace
-      - ..:/repo
-      - /opt/devpod-infra/hermes.env:/home/dev/.hermes/.env
+      # - /opt/devpod-infra/hermes.env:/home/dev/.hermes/.env:ro
       - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker:/var/lib/docker:ro
     working_dir: /workspace
-    command: ["sleep", "infinity"]
+    command: [ "sleep", "infinity" ]
     networks:
       - dev_net
-      - ai_net
 
 volumes:
   pgdata:
@@ -89,8 +94,6 @@ volumes:
 
 networks:
   caddy_net:
-    external: true
-  ai_net:
     external: true
   dev_net:
     driver: bridge

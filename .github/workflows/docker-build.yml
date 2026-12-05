@@ -60,17 +60,7 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-dev:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-dev:${{ env.DATE_TAG }}
 
-      - name: Build and push Docker image odoo-13-unittest
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: .devcontainer/Dockerfile.unittest
-          push: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-unittest:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-unittest:${{ env.DATE_TAG }}
-
-      - name: Build and push Docker image odoo-13-dev
+      - name: Build and push Docker hermes image odoo-13-dev
         uses: docker/build-push-action@v5
         with:
           context: .devcontainer/.
@@ -79,3 +69,33 @@ jobs:
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/hermes-dev:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/hermes-dev:${{ env.DATE_TAG }}
+
+      - name: Build and push Docker image odoo-13-unittest
+        uses: docker/build-push-action@v5
+        with:
+          context: .agents/skills/odoo-testcontainers/tests/.
+          file: .agents/skills/odoo-testcontainers/tests/Dockerfile.unittest
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-unittest:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-unittest:${{ env.DATE_TAG }}
+
+      - name: Build and push Docker image odoo-13-integration
+        uses: docker/build-push-action@v5
+        with:
+          context: .agents/skills/odoo-testcontainers/tests/.
+          file: .agents/skills/odoo-testcontainers/tests/Dockerfile.integration
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-integration:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-integration:${{ env.DATE_TAG }}
+
+      - name: Build and push Docker image odoo-13-browser
+        uses: docker/build-push-action@v5
+        with:
+          context: .agents/skills/odoo-testcontainers/tests/.
+          file: .agents/skills/odoo-testcontainers/tests/Dockerfile.browser
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-browser:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-browser:${{ env.DATE_TAG }}

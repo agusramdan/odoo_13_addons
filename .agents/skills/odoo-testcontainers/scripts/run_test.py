@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from odoo_testcontainers.scripts.doctor import doctor
 from odoo_testcontainers.lib.archive import dependency_archive, upgrade_archive
 from odoo_testcontainers.lib.guard import database_name
-from odoo_testcontainers.lib.runner import bounded_log, cleanup_resources, create_resource, discover, evaluate, image_addon_conflicts, odoo_command, target_evidence
+from odoo_testcontainers.lib.runner import archive_id, bounded_log, cleanup_resources, create_resource, discover, evaluate, image_addon_conflicts, odoo_command, runtime_identity, target_evidence, verify_container_image, verify_daemon
 
 
 def main():
@@ -25,13 +25,21 @@ def main():
     parser.add_argument('--config')
     parser.add_argument('--keep-on-failure', action='store_true', default=None)
     parser.add_argument('--module', required=True)
-    parser.add_argument('--mode', required=True, choices=['install', 'integration', 'upgrade'])
+    parser.add_argument('--mode', required=True, choices=['install', 'integration', 'upgrade', 'browser'])
+    parser.add_argument('--browser-image', help='Locally built Odoo 13 image with Chromium and websocket-client')
     parser.add_argument('--baseline-dir', help='Directory containing the baseline addon for upgrade')
+    parser.add_argument('--test-tags', help='Odoo native test selector (integration or upgrade)')
     parser.add_argument('--timeout', type=int)
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--trust-addons', action='store_true', help='Trust all loaded code, image and native logs; not safe for hostile addons')
     parser.add_argument('--report-dir', help='Directory for per-session summary and JUnit reports')
     args = parser.parse_args()
+    if args.test_tags is not None and (args.mode == 'install' or not args.test_tags.strip()):
+        parser.error('--test-tags requires a nonempty selector and integration or upgrade mode')
+    if args.mode == 'browser' and (not args.test_tags or not args.browser_image):
+        parser.error('browser requires --test-tags and --browser-image')
+    if args.mode != 'browser' and args.browser_image:
+        parser.error('--browser-image requires browser mode')
     try:
         from odoo_testcontainers.lib.config import load_config
         config = load_config(args.repo, args.config, {k: getattr(args, k) for k in ('odoo_version', 'postgres_version', 'timeout', 'report_dir', 'keep_on_failure')})
@@ -70,21 +78,27 @@ def main():
         return 2
     run_id = uuid.uuid4().hex
     db = database_name('13', args.module)
-    command = odoo_command(db, args.module, args.mode)
+    command = odoo_command(db, args.module, args.mode, args.test_tags)
     if args.dry_run:
         print(json.dumps({'status': 'NOT_RUN'}))
         return 0
     # Reaper owns only its session; it complements finally on abrupt exits.
     os.environ.pop('TESTCONTAINERS_RYUK_DISABLED', None)
+    from requests.exceptions import Timeout as RequestsTimeout
+    from urllib3.exceptions import TimeoutError as UrllibTimeout
     from testcontainers.core.container import DockerContainer
     from testcontainers.core.network import Network
     from testcontainers.core.docker_client import create_labels
+    from testcontainers.core.container import Reaper
+    from docker.types import EndpointConfig
+    from docker import version as docker_version
     labels = {'managed-by': 'odoo-testcontainers', 'test-session': run_id}
     password = secrets.token_hex(24)
-    network = pg = app = None
+    network_candidate = network = pg = app = None
     result, cleanup, test_count = 'UNKNOWN_ERROR', 'PASS', None
     phase, evidence, origin_conflicts = 'provisioning', None, None
     uncertain = []
+    identity = {}
     start = time.monotonic()
     def interrupted(signum, frame):
         if signum == signal.SIGALRM:
@@ -93,11 +107,22 @@ def main():
     previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)}
     signal.alarm(args.timeout)
     try:
-        network = create_resource(uncertain, lambda: Network(docker_network_kw={'labels': labels, 'internal': True}).create())
+        network_candidate = Network(docker_network_kw={'labels': labels, 'internal': True})
+        client = network_candidate._docker.client
+        daemon_id = client.info().get('ID')
+        verify_daemon(client, daemon_id)
+        identity = runtime_identity(client, args.browser_image if args.mode == 'browser' else 'odoo:13.0', target_archive)
+        network = create_resource(uncertain, network_candidate.create)
         uncertain.clear()
-        pg = DockerContainer('postgres:10', labels=labels, mem_limit='1g', nano_cpus=1000000000).with_env('POSTGRES_USER', 'odoo').with_env('POSTGRES_PASSWORD', password).with_network(network).with_network_aliases('db')
-        create_resource(uncertain, pg.start)
+        pg = DockerContainer(identity['postgres_image_id'], labels=labels, mem_limit='1g', nano_cpus=1000000000).with_env('POSTGRES_USER', 'odoo').with_env('POSTGRES_PASSWORD', password).with_network(network).with_network_aliases('db')
+        verify_daemon(pg.get_docker_client().client, daemon_id)
+        create_resource(uncertain, Reaper.get_instance)
         uncertain.clear()
+        pg_client = pg.get_docker_client().client
+        pg._container = create_resource(uncertain, lambda: pg_client.containers.create(identity['postgres_image_id'], environment={'POSTGRES_USER': 'odoo', 'POSTGRES_PASSWORD': password}, network=network.name, networking_config={network.name: EndpointConfig(docker_version.__version__, aliases=['db'])}, labels=create_labels(identity['postgres_image_id'], labels), mem_limit='1g', nano_cpus=1000000000))
+        uncertain.clear()
+        verify_container_image(pg.get_wrapped_container(), identity['postgres_image_id'])
+        pg.get_wrapped_container().start()
         deadline = time.monotonic() + min(args.timeout, 120)
         while time.monotonic() < deadline:
             if pg.get_wrapped_container().exec_run(['pg_isready', '-U', 'odoo']).exit_code == 0:
@@ -108,11 +133,14 @@ def main():
         if args.mode == 'upgrade':
             phase = 'baseline'
             initial = odoo_command(db, args.module, 'install')
-            app = DockerContainer('odoo:13.0', labels=labels, mem_limit='2g', nano_cpus=2000000000).with_network(network)
+            image = identity['odoo_image_id']
+            app = DockerContainer(image, labels=labels, mem_limit='2g', nano_cpus=2000000000).with_network(network)
             client = app.get_docker_client().client
-            app._container = create_resource(uncertain, lambda: client.containers.create('odoo:13.0', command=initial, environment={'PASSWORD': password}, network=network.name, labels=create_labels('odoo:13.0', labels), mem_limit='2g', nano_cpus=2000000000))
+            verify_daemon(client, daemon_id)
+            app._container = create_resource(uncertain, lambda: client.containers.create(image, command=initial, environment={'PASSWORD': password}, network=network.name, labels=create_labels(image, labels), mem_limit='2g', nano_cpus=2000000000))
             uncertain.clear()
             baseline_container = app.get_wrapped_container()
+            verify_container_image(baseline_container, image)
             origin_conflicts = image_addon_conflicts(baseline_container, target_archive)
             if origin_conflicts:
                 raise ValueError('addon origin conflict')
@@ -130,11 +158,14 @@ def main():
             app = None
         phase = 'target'
         archive = target_archive
-        app = DockerContainer('odoo:13.0', labels=labels, mem_limit='2g', nano_cpus=2000000000).with_env('PASSWORD', password).with_network(network).with_command(command)
+        image = identity['odoo_image_id']
+        app = DockerContainer(image, labels=labels, mem_limit='2g', nano_cpus=2000000000).with_env('PASSWORD', password).with_network(network).with_command(command)
         client = app.get_docker_client().client
-        app._container = create_resource(uncertain, lambda: client.containers.create('odoo:13.0', command=command, environment={'PASSWORD': password}, network=network.name, labels=create_labels('odoo:13.0', labels), mem_limit='2g', nano_cpus=2000000000))
+        verify_daemon(client, daemon_id)
+        app._container = create_resource(uncertain, lambda: client.containers.create(image, command=command, environment={'PASSWORD': password}, network=network.name, labels=create_labels(image, labels), mem_limit='2g', nano_cpus=2000000000))
         uncertain.clear()
         wrapped = app.get_wrapped_container()
+        verify_container_image(wrapped, image)
         origin_conflicts = image_addon_conflicts(wrapped, archive)
         if origin_conflicts:
             raise ValueError('addon origin conflict')
@@ -152,16 +183,34 @@ def main():
         result, evidence, test_count = target_evidence(exit_code, log, args.mode, state, args.module, args.trust_addons, log_complete=True)
         phase = 'target_evaluated'
     except Exception as exc:
-        result = 'ADDON_ORIGIN_CONFLICT' if origin_conflicts else ('TIMEOUT' if isinstance(exc, TimeoutError) else 'UNKNOWN_ERROR')
+        pending: list[BaseException] = [exc]
+        seen = set()
+        timed_out = False
+        while pending and len(seen) < 32:
+            current = pending.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            if isinstance(current, (TimeoutError, RequestsTimeout, UrllibTimeout)):
+                timed_out = True
+                break
+            if current.__cause__ is not None:
+                pending.append(current.__cause__)
+            elif not current.__suppress_context__ and current.__context__ is not None:
+                pending.append(current.__context__)
+        result = 'ADDON_ORIGIN_CONFLICT' if origin_conflicts else ('TIMEOUT' if timed_out or time.monotonic() - start >= args.timeout else 'UNKNOWN_ERROR')
     finally:
         signal.alarm(0)
         # Ignore repeated termination signals while best-effort cleanup runs.
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, signal.SIG_IGN)
-        cleanup = cleanup_resources((app, pg), network, uncertain)
+        cleanup = cleanup_resources((app, pg), network, uncertain, network_candidate=network_candidate)
         for sig, handler in previous.items():
             signal.signal(sig, handler)
     summary = {'run_id': run_id, 'database': db, 'result': result, 'cleanup': cleanup, 'phase': phase, 'provisional_evidence': evidence, 'native_test_count': test_count, 'trusted_addons': args.trust_addons, 'duration_seconds': round(time.monotonic() - start, 2), 'module': args.module, 'mode': args.mode, 'odoo_version': args.odoo_version, 'postgres_version': args.postgres_version}
+    summary.update(identity)
+    if baseline_archive is not None:
+        summary['baseline_archive_id'] = archive_id(baseline_archive)
     summary['origin_conflicts'] = origin_conflicts
     if args.report_dir:
         try:
