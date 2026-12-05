@@ -22,7 +22,7 @@ def available_memory():
     return 0
 
 
-def doctor(repo, version, module=None, config=None, overrides=None):
+def doctor(repo, version, module=None, config=None, overrides=None, dockerfile=None, unit=False):
     checks = {}
     checks['python'] = sys.version_info >= (3, 10)
     checks['dependencies'] = all(importlib.util.find_spec(x) is not None for x in ('docker', 'testcontainers', 'yaml'))
@@ -56,7 +56,8 @@ def doctor(repo, version, module=None, config=None, overrides=None):
     checks['images'] = False
     if checks['docker']:
         try:
-            checks['images'] = all(client.images.get(image) for image in ('postgres:10', 'odoo:13.0'))
+            images = () if unit else (('postgres:10',) if dockerfile else ('postgres:10', 'odoo:13.0'))
+            checks['images'] = all(client.images.get(image) for image in images)
         except Exception:
             pass
     return {'ok': all(checks.values()), 'checks': checks}

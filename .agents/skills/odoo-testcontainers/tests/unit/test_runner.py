@@ -16,7 +16,7 @@ class RunnerTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(ROOT / 'scripts/run_test.py'), '--help'],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
-        self.assertIn('{install,integration,upgrade,browser}', result.stdout)
+        self.assertIn('{install,integration,upgrade,browser,unit}', result.stdout)
         command = odoo_command('test_odoo13_demo_123', 'demo', 'integration')
         self.assertIn('--init=demo', command)
         self.assertIn('--test-enable', command)
