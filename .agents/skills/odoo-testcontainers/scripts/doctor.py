@@ -91,10 +91,12 @@ def doctor(repo, version, module=None, config=None, overrides=None, dockerfile=N
                         'context_contents': 'not_verified' if build_paths else 'not_applicable'}
     try:
         from odoo_testcontainers.lib.config import load_config
-        load_config(root, explicit=config, overrides={**(overrides or {}), 'odoo_version': version})
+        resolved_config = load_config(root, explicit=config, overrides={**(overrides or {}), 'odoo_version': version})
         checks['configuration'] = True
+        details['reports'] = {'directory': resolved_config['report_dir'], 'status': 'validated_not_written'}
     except (ValueError, OSError, TypeError, ImportError):
         checks['configuration'] = False
+        details['reports'] = {'status': 'invalid_configuration'}
     checks['module'] = module is None
     if checks['repository'] and module:
         try:
@@ -164,6 +166,7 @@ def main():
     parser.add_argument('--odoo-version', default='13')
     parser.add_argument('--module')
     parser.add_argument('--config', help='Explicit configuration file')
+    parser.add_argument('--report-dir', help='Report directory within an allowed repository results root')
     parser.add_argument('--mode', choices=['install', 'integration', 'upgrade', 'browser', 'unit'])
     image = parser.add_mutually_exclusive_group()
     image.add_argument('--dockerfile')
@@ -176,7 +179,8 @@ def main():
         parser.error('--odoo-image requires browser mode')
     if (args.selenium_image or args.selenium_dockerfile) and args.mode != 'browser':
         parser.error('Selenium options require browser mode')
-    result = doctor(args.repo, args.odoo_version, args.module, args.config, dockerfile=args.dockerfile,
+    result = doctor(args.repo, args.odoo_version, args.module, args.config,
+                    overrides={'report_dir': args.report_dir}, dockerfile=args.dockerfile,
                     mode=args.mode, odoo_image=args.odoo_image, selenium_image=args.selenium_image,
                     selenium_dockerfile=args.selenium_dockerfile)
     print(json.dumps(result))

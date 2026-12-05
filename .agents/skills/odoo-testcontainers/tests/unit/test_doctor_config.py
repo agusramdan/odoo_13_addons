@@ -175,3 +175,20 @@ class DoctorModeTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())['doctor']['checks'], direct['checks'])
         self.assertEqual(json.loads(output.getvalue())['doctor']['details']['images'],
                          direct['details']['images'])
+
+    def test_doctor_cli_report_dir_override_and_validation(self):
+        import contextlib
+        import io
+        import json
+        import sys
+        custom = '.runtime/test-results/custom'
+        argv = ['doctor', '--repo', str(self.repo), '--mode', 'unit', '--report-dir', custom]
+        with patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(doctor.main(), 0)
+        self.assertEqual(json.loads(output.getvalue())['details']['reports'],
+                         {'directory': str(self.repo / custom), 'status': 'validated_not_written'})
+        self.assertFalse((self.repo / '.runtime').exists())
+        argv[-1] = '../outside'
+        with patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(doctor.main(), 2)
+        self.assertFalse(json.loads(output.getvalue())['checks']['configuration'])

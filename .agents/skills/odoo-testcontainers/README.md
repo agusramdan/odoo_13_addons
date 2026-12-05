@@ -32,7 +32,7 @@ python .agents/skills/odoo-testcontainers/scripts/run_test.py \
   --repo . --module amr_service_client --mode integration
 ```
 
-Doctor accepts `--mode` and the same image selectors as the runner: `--dockerfile`, `--odoo-image` (or `--browser-image`), `--selenium-image`, and `--selenium-dockerfile`. Specify the same mode and selectors for equivalent image and build-input checks. Without `--mode`, doctor preserves the general check for local `odoo:13.0` and `postgres:10`.
+Doctor accepts `--report-dir`, `--mode`, and the same image selectors as the runner: `--dockerfile`, `--odoo-image` (or `--browser-image`), `--selenium-image`, and `--selenium-dockerfile`. Specify the same mode and selectors for equivalent image and build-input checks. Without `--mode`, doctor preserves the general check for local `odoo:13.0` and `postgres:10`.
 
 For example, verify a separate Selenium setup with:
 
@@ -42,7 +42,7 @@ python .agents/skills/odoo-testcontainers/scripts/doctor.py \
   --odoo-image odoo-test:local --selenium-image selenium-test:local
 ```
 
-Doctor returns boolean `checks` and `details` as JSON. `details.images` lists required local images, missing or unavailable images, and whether they were checked. `details.build` lists missing input files and indicates `not_built`: doctor does not build images, parse custom Dockerfiles, verify `.dockerignore` contents, install dependencies, or prove a build can succeed. `details.suggested_actions` explains failed checks. A runner blocked by doctor includes the same result under its `doctor` field.
+Doctor returns boolean `checks` and `details` as JSON. `details.images` lists required local images, missing or unavailable images, and whether they were checked. `details.build` lists missing input files and indicates `not_built`: doctor does not build images, parse custom Dockerfiles, verify `.dockerignore` contents, install dependencies, or prove a build can succeed. `details.reports` contains the validated report directory and its `validated_not_written` status; doctor does not create reports. `details.suggested_actions` explains failed checks. When doctor blocks a run, the runner includes the same result under its `doctor` field. CLI argument errors and configuration validation can stop the runner before doctor is called.
 
 Memory checks use the lower of host available memory and remaining cgroup v2 memory when readable. A readable finite limit is marked `observed`. An unreadable or unlimited cgroup reading is marked `unknown_or_unlimited`. Unreadable ancestor limits can leave the observed value incomplete. Docker storage is `unknown` unless a local Docker root path can be observed. `local_path_observed` is only a filesystem observation because a Unix socket can be forwarded. Neither an unknown Docker storage location nor a local path observation proves daemon storage capacity. No build or container is started by doctor.
 
@@ -87,7 +87,7 @@ python .agents/skills/odoo-testcontainers/scripts/run_test.py \
 # Native HttpCase browser test in the Odoo container
 python .agents/skills/odoo-testcontainers/scripts/run_test.py \
   --repo . --module amr_resource --mode browser \
-  --test-tags /amr_resource:TestClass.test_method
+  --test-tags /amr_resource:TestIssuerBrowser.test_lifecycle
 ```
 
 For upgrade, choose either `--baseline-dir` or `--baseline-git`. The baseline addon and target must have the same technical name. Directory baseline dependencies are discovered under its parent. A Git baseline resolves a locally available commit, tag, or branch to an immutable commit and discovers baseline dependencies in that commit under `--repo`. It uses committed files only, does not fetch, and does not modify the checkout. Target files come from the current working tree, including local modifications. Fetch any remote ref before invoking the runner. A dependency present in both archives must have identical contents. Baseline-only local dependencies remain available to the target. Symlinks and submodules in the scanned Git tree are rejected. Git LFS pointers are read as committed blobs and LFS objects are not downloaded. The report includes `baseline_git_commit` when a Git baseline was used. Migration effects are not independently verified.
@@ -133,7 +133,7 @@ def test_login_page():
         driver.quit()
 ```
 
-The separate Selenium workflow is experimental and has only been exercised with mocked Docker operations. A real Selenium image download was stopped because the environment's Docker storage grew rapidly, so real browser execution remains unverified.
+Readiness checks verify the Odoo login endpoint and Selenium status, but do not independently verify that the addon is installed or that its expected browser test was collected. The separate Selenium workflow is experimental and has only been exercised with mocked Docker operations. A real Selenium image download was stopped because the environment's Docker storage grew rapidly, so real browser execution remains unverified.
 
 ## CLI options
 
@@ -152,14 +152,30 @@ The separate Selenium workflow is experimental and has only been exercised with 
 | `--baseline-git REF` | Locally available Git commit, tag, or branch used as the upgrade baseline. Mutually exclusive with `--baseline-dir`. |
 | `--test-tags SELECTOR` | Odoo native test selector for `integration`, `upgrade`, or HttpCase browser mode. Not accepted in Selenium mode. |
 | `--timeout SECONDS` | Provisioning and execution deadline, from 1 to 3600 seconds. Default 900. Validation and cleanup have separate timing. |
-| `--report-dir PATH` | Report root inside the repository's `.test-results` directory. Default `.test-results`. |
+| `--report-dir PATH` | Report directory within the repository's `.runtime/test-results` or legacy `.test-results` root. Default `.runtime/test-results`. Doctor accepts the same option. |
 | `--dry-run` | Run doctor and validate addon discovery and archive, then return `NOT_RUN` without building or starting test containers. Docker and doctor prerequisites are still required. The preflight checks local Selenium image availability and required unit-runner scripts, but does not build images or inspect custom build contexts. |
 | `--trust-addons` | Permit provisional interpretation of trusted test output and exit status. Use only when all loaded code, images, and the daemon are trusted. It does not enable verified PASS. |
 | `--keep-on-failure` | Currently rejected because retained containers conflict with Ryuk cleanup. |
 
 ## Configuration
 
-Configuration defaults to Odoo `13`, PostgreSQL `10`, a 900-second timeout, `.test-results` for reports, and `keep_on_failure: false`. Version values must be strings. Unsupported keys and invalid values are rejected. CLI values override YAML values.
+Configuration defaults to Odoo `13`, PostgreSQL `10`, a 900-second timeout, `.runtime/test-results` for reports, and `keep_on_failure: false`. Version values must be strings. Unsupported keys and invalid values are rejected. CLI values override YAML values.
+
+Both `run_test.py` and `doctor.py` accept `--report-dir PATH`. Relative paths are interpreted from the repository root. The report directory must resolve within `.runtime/test-results` or the legacy `.test-results` directory; the latter remains available for existing configuration. Existing reports are not moved. A symlink at a selected report root is rejected. When using `.runtime/test-results`, `.runtime` must also be a real directory. As with other path validation, concurrent filesystem replacement is not prevented.
+
+For example, check and then run unit tests using the same custom report directory:
+
+```sh
+python .agents/skills/odoo-testcontainers/scripts/doctor.py \
+  --repo . --module amr_service_client --mode unit \
+  --report-dir .runtime/test-results/service-client
+
+python .agents/skills/odoo-testcontainers/scripts/run_test.py \
+  --repo . --module amr_service_client --mode unit \
+  --report-dir .runtime/test-results/service-client
+```
+
+Doctor reports the resolved directory in `details.reports.directory` with status `validated_not_written`. A run writes each session beneath the selected directory as `<run_id>`. Omitting `--report-dir` uses `reports.directory` from YAML when configured, otherwise `.runtime/test-results`.
 
 ```yaml
 odoo:
@@ -170,14 +186,28 @@ testing:
   timeout_seconds: 900
   keep_on_failure: false
 reports:
-  directory: .test-results
+  directory: .runtime/test-results
 ```
 
 ## Results and cleanup
 
-The runner prints JSON and normally writes `.test-results/<run_id>/summary.json`, `environment.json`, `diagnostics.json`, `report.md`, and a synthetic `junit.xml` containing one session-level case. The `odoo.log` and `postgres.log` files contain placeholders. Raw logs, screenshots, videos, individual JUnit test cases, and detailed failure bodies are not collected. `native_test_count` is based on Odoo log output where available and does not prove a browser ran. Image IDs and archive hashes identify selected bytes, not provenance or loaded addon origins.
+Inspect `result`, `provisional_evidence`, `diagnostic`, and `cleanup` together. A typical trusted unit run with an incompatible Python image can return:
 
-`UNKNOWN_ERROR` can represent successful but unverified execution, an infrastructure failure, or an ambiguous test outcome. When an operation raises an exception, `diagnostic` identifies the operation being attempted with a bounded category such as `IMAGE_BUILD_FAILED`, `IMAGE_RESOLUTION_FAILED`, `NETWORK_SETUP_FAILED`, `DATABASE_READINESS_FAILED`, `BROWSER_READINESS_FAILED`, `BASELINE_SETUP_FAILED`, `CONTAINER_OPERATION_FAILED`, or `RESULT_EVALUATION_FAILED`. These categories indicate where a failure was observed; they do not identify the underlying cause. The same field is included in `diagnostics.json`. Raw exception messages are withheld. With `--trust-addons`, `provisional_evidence` may report `OBSERVED_SUCCESS_NOT_VERIFIED`, `TEST_ASSERTION_FAILED`, or `NO_TESTS_EXECUTED`; these rely on trusted process output and are not independent verification. For unit mode, `INVALID_RUNTIME` and `DEPENDENCY_MISSING` diagnostics require `--trust-addons` and identify the wrapper-observed Python version or pytest dependency. With trusted logs, `TEST_COLLECTION_FAILED` identifies a pytest collection error, while a test assertion failure requires a pytest failure summary. These observations are not independently attested. Other possible results include `ADDON_ORIGIN_CONFLICT`, `MODULE_INSTALL_FAILED`, `MODULE_UPGRADE_FAILED`, and `TIMEOUT`. `cleanup` reports `PASS`, `CLEANUP_FAILED`, or `NOT_VERIFIED`. A blocked preflight returns status `BLOCKED` and exit code 2. Normal runs currently return exit code 1 even when provisional evidence indicates success. `--dry-run` returns exit code 0 with `NOT_RUN`.
+```json
+{
+  "result": "UNKNOWN_ERROR",
+  "phase": "target",
+  "diagnostic": "INVALID_RUNTIME",
+  "provisional_evidence": "UNKNOWN_ERROR",
+  "cleanup": "PASS"
+}
+```
+
+`INVALID_RUNTIME` identifies a wrapper-observed version mismatch; pytest was not reached. Without `--trust-addons`, test-controlled exit codes and output are not classified as runtime or test evidence. A successful pytest run can instead report `OBSERVED_SUCCESS_NOT_VERIFIED` while `result` remains `UNKNOWN_ERROR`.
+
+The runner prints JSON and normally writes `.runtime/test-results/<run_id>/summary.json`, `environment.json`, `diagnostics.json`, `report.md`, and a synthetic `junit.xml` containing one session-level case. The `odoo.log` and `postgres.log` files contain placeholders. The runner reads bounded container logs for result analysis, but does not retain their raw contents. Screenshots, videos, individual JUnit test cases, and detailed failure bodies are not collected. `native_test_count` is based on Odoo log output where available and does not prove a browser ran. Image IDs and archive hashes identify selected bytes, not provenance or loaded addon origins.
+
+`UNKNOWN_ERROR` can represent successful but unverified execution, an infrastructure failure, or an ambiguous test outcome. When an operation raises an exception, `diagnostic` identifies the operation being attempted with a bounded category such as `IMAGE_BUILD_FAILED`, `IMAGE_RESOLUTION_FAILED`, `NETWORK_SETUP_FAILED`, `DATABASE_READINESS_FAILED`, `BROWSER_READINESS_FAILED`, `BASELINE_SETUP_FAILED`, `CONTAINER_OPERATION_FAILED`, or `RESULT_EVALUATION_FAILED`. These categories indicate where a failure was observed; they do not identify the underlying cause. The same field is included in `diagnostics.json`; it can be absent from the printed summary and is `null` in the diagnostics file when no category is assigned. Raw exception messages are withheld. With `--trust-addons`, `provisional_evidence` may report `OBSERVED_SUCCESS_NOT_VERIFIED`, `TEST_ASSERTION_FAILED`, or `NO_TESTS_EXECUTED`; these rely on trusted process output and are not independent verification. For unit mode, `INVALID_RUNTIME` and `DEPENDENCY_MISSING` diagnostics require `--trust-addons` and identify the wrapper-observed Python version or pytest dependency. Selenium mode can report `DEPENDENCY_MISSING` when a trusted pytest process reports that pytest cannot be imported. With trusted logs, `TEST_COLLECTION_FAILED` identifies an observed pytest collection error. For unit and Selenium modes, `TEST_ASSERTION_FAILED` requires exit code 1 and a recognized pytest failure summary; an unrecognized failure remains `UNKNOWN_ERROR`. These observations are not independently attested. Other possible results include `ADDON_ORIGIN_CONFLICT`, `MODULE_INSTALL_FAILED`, `MODULE_UPGRADE_FAILED`, and `TIMEOUT`. `cleanup` reports `PASS`, `CLEANUP_FAILED`, or `NOT_VERIFIED`. A blocked preflight returns status `BLOCKED` and exit code 2. A normal run returns exit code 0 only for a verified `PASS`, successful cleanup, and successful report writing. Currently, observed successes remain unverified and return exit code 1. `--dry-run` returns exit code 0 with `NOT_RUN`.
 
 Resources are cleaned up on a best-effort basis. Interrupted or uncertain Docker operations may leave resources behind. List labeled resources with:
 
@@ -189,7 +219,7 @@ The automated cleanup command is disabled because labels do not authenticate own
 
 ## Troubleshooting and validation
 
-- `INVALID_CONFIGURATION` can mean an unsupported key, an unquoted numeric version, an invalid timeout, or a report path outside `.test-results`.
+- `INVALID_CONFIGURATION` can mean an unsupported key, an unquoted numeric version, an invalid timeout, or a report path outside the permitted report roots.
 - `DOCTOR_FAILED` can result from missing host dependencies, Docker access, disk or memory, image availability, module discovery, or configuration. Inspect the included `doctor` checks and suggested actions, or run standalone doctor with the same mode and image options.
 - A failed `build_inputs` check identifies missing Dockerfiles or required default build and unit-runner files. The `not_built` status does not confirm that the Dockerfile or dependencies can be built.
 - Default Odoo images contain an older Python trust store. In environments using a TLS-intercepting proxy, pip can fail certificate verification. Configure the build with the environment's trusted CA and keep TLS verification enabled. Browser image builds additionally need access to `archive.debian.org` for Debian Buster packages. In the current cloud environment, that destination returned HTTP 403 under the restricted network policy.
@@ -201,7 +231,7 @@ Run the skill's unit tests after installing its dependencies:
 python -m unittest discover -s .agents/skills/odoo-testcontainers/tests/unit -v
 ```
 
-Tests under `tests/integration` use Docker. Verify the target image, network policy, and resources before running them. The current separate Selenium path has not been validated with a real browser. Only Odoo 13 has been exercised.
+Tests under `tests/integration` use Docker. Verify the target image, network policy, and resources before running them. The current separate Selenium path has not been validated with a real browser. Native upgrade has been exercised with a Git baseline and a single Odoo test, with provisional evidence and cleanup PASS; migration effects remain unverified. Only Odoo 13 has been exercised.
 
 ## Agent discovery
 
