@@ -30,11 +30,14 @@ class AlgorithmTest(unittest.TestCase):
         class Audiences:
             def mapped(self, name):
                 return ['api']
+        class AuthorizedParties:
+            def mapped(self, name):
+                return ['client']
         class Profile(module.OidcResourceIssuer):
+            allow_list = AuthorizedParties()
             issuer = 'https://issuer.example'
             client_id = 'client'
             audience_ids = Audiences()
-            azp = 'client'
             allow_missing_azp = False
             token_profile = 'jwt'
             jwks_uri = 'https://issuer.example/jwks'

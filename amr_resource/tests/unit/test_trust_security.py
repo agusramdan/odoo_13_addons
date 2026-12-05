@@ -20,11 +20,15 @@ class TrustSecurityTest(unittest.TestCase):
             def mapped(self, name):
                 return ['api']
 
+        class AuthorizedParties:
+            def mapped(self, name):
+                return ['client']
+
         class Profile(self.module.OidcResourceIssuer):
+            allow_list = AuthorizedParties()
             issuer = 'https://issuer.example'
             client_id = 'client'
             audience_ids = Audiences()
-            azp = 'client'
             allow_missing_azp = False
             def ensure_one(self):
                 return self

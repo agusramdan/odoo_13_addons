@@ -51,7 +51,6 @@
                             <field name="active" readonly="1"/>
                             <field name="token_profile" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
                             <field name="client_id" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
-                            <field name="azp" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
                             <field name="allow_missing_azp" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
                         </group>
                         <group string="User Resolution">
@@ -68,6 +67,13 @@
                                     <field name="token_endpoint" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
                                     <field name="introspection_endpoint" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
                                 </group>
+                            </page>
+                            <page string="Authorized Parties">
+                                <field name="allow_list" groups="amr_resource.group_oidc_trust_admin" attrs="{'readonly': [('state', '!=', 'draft')]}">
+                                    <tree editable="bottom" create="true" delete="true">
+                                        <field name="value"/>
+                                    </tree>
+                                </field>
                             </page>
                             <page string="Audiences">
                                 <field name="audience_ids" groups="amr_resource.group_oidc_trust_admin" attrs="{'readonly': [('state', '!=', 'draft')]}" >

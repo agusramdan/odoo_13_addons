@@ -43,6 +43,46 @@ class TestIssuerLifecycle(TransactionCase):
         self.issuer.action_unarchive()
         self.assertEqual((self.issuer.active, self.issuer.state), (True, 'draft'))
 
+    def test_authorized_party_lifecycle(self):
+        party = self.env['oidc.issuer.register.authorized.party']
+        row = party.create({'issuer_id': self.issuer.id, 'value': 'App'})
+        party.create({'issuer_id': self.issuer.id, 'value': 'app'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            party.create({'issuer_id': self.issuer.id, 'value': ' bad '})
+        self.assertEqual(row.value, 'App')
+        row.unlink()
+        self.issuer.allow_list.unlink()
+        self.issuer.action_to_production()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            party.create({'issuer_id': self.issuer.id, 'value': 'no'})
+
+    def test_authorized_party_access_rights(self):
+        model = self.env['oidc.issuer.register.authorized.party']
+        row = model.create({'issuer_id': self.issuer.id, 'value': 'client'})
+        groups = [('internal', ['base.group_user']),
+                  ('code', ['base.group_user', 'amr_resource.group_oidc_code_admin']),
+                  ('trust', ['base.group_user', 'amr_resource.group_oidc_trust_admin']),
+                  ('system', ['base.group_user', 'base.group_system']),
+                  ('portal', ['base.group_portal']), ('public', ['base.group_public'])]
+        for name, group_ids in groups:
+            user = self.env['res.users'].with_context(no_reset_password=True).create({
+                'name': name, 'login': 'party-' + name,
+                'groups_id': [(6, 0, [self.env.ref(group).id for group in group_ids])],
+            })
+            scoped = model.with_user(user)
+            self.assertEqual(scoped.check_access_rights('read', raise_exception=False),
+                             name not in ('portal', 'public'))
+            for operation in ('create', 'write', 'unlink'):
+                self.assertEqual(scoped.check_access_rights(operation, raise_exception=False),
+                                 name in ('trust', 'system'))
+            if name in ('internal', 'code'):
+                with self.assertRaises(AccessError), self.env.cr.savepoint():
+                    scoped.create({'issuer_id': self.issuer.id, 'value': name})
+                with self.assertRaises(AccessError), self.env.cr.savepoint():
+                    row.with_user(user).write({'value': name})
+                with self.assertRaises(AccessError), self.env.cr.savepoint():
+                    row.with_user(user).unlink()
+
     def test_new_form_defaults_to_draft(self):
         defaults = self.env['oidc.issuer.register'].default_get(['state'])
         self.assertEqual(defaults.get('state'), 'draft')

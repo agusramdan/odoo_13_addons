@@ -204,6 +204,29 @@ class TestTrustStateTransitions(unittest.TestCase):
                 self.assertEqual((archived.state, archived.active), ('disable', False))
                 self.assertEqual((production.state, production.active), ('production', True))
 
+    def test_only_authorized_party_parent_write_preserves_generation(self):
+        from unittest.mock import patch
+        class Issuer(self.module.OidcResourceIssuer):
+            active = True
+            state = 'draft'
+            def __init__(self, records=None, calls=None):
+                self.records = [self] if records is None else records
+                self.write_calls = [] if calls is None else calls
+            def filtered(self, predicate):
+                return Issuer([record for record in self.records if predicate(record)], self.write_calls)
+            def browse(self):
+                return Issuer([], self.write_calls)
+            def __sub__(self, other):
+                return self.filtered(lambda record: record not in other.records)
+            def __bool__(self):
+                return bool(self.records)
+        model = Issuer()
+        with patch.object(self.module, '_invalidate_request_policy') as invalidate:
+            self.module.OidcResourceIssuer.write(model, {'allow_list': []})
+            invalidate.assert_not_called()
+            self.module.OidcResourceIssuer.write(model, {'allow_list': [], 'client_id': 'changed'})
+            invalidate.assert_called_once()
+
     def test_standard_unarchive_restores_draft(self):
         class Issuer(self.module.OidcResourceIssuer):
             def _registry_role(self, group):

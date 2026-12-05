@@ -114,10 +114,6 @@ class OidcResourceIssuer(models.Model):
     token_endpoint = fields.Char()
     introspection_endpoint = fields.Char()
     client_id = fields.Char(required=True)
-    azp = fields.Char("Authorized Party", help=(
-        "Expected exact value of the token's azp claim. This does not verify "
-        "the request origin. A missing claim is allowed only when "
-        "Allow Missing Azp is enabled."))
     allow_missing_azp = fields.Boolean(default=False)
     credential_source = fields.Selection(
         [
@@ -143,6 +139,7 @@ class OidcResourceIssuer(models.Model):
     
     fixed_user_id = fields.Many2one('res.users', readonly=True, ondelete='restrict') 
     audience_ids = fields.One2many('oidc.issuer.register.audience', 'issuer_id')
+    allow_list = fields.One2many('oidc.issuer.register.authorized.party', 'issuer_id')
     binding_ids = fields.One2many('oidc.issuer.subject', 'issuer_id')
     user_mapping_ids = fields.One2many('oidc.issuer.user.mapping', 'issuer_id')
     algorithm_policy_ids = fields.One2many('oidc.issuer.algorithm.policy', 'issuer_id')
@@ -263,7 +260,8 @@ class OidcResourceIssuer(models.Model):
         return super(OidcResourceIssuer, self).create(prepared)
 
     def write(self, values):
-        _invalidate_request_policy()
+        if set(values) != {'allow_list'}:
+            _invalidate_request_policy()
         unarchiving = self.filtered(lambda record: not record.active) if values == {'active': True} else self.browse()
         if unarchiving and not self._registry_role(TRUST_GROUP):
             raise AccessError('Registry access denied.')
@@ -418,11 +416,13 @@ class OidcResourceIssuer(models.Model):
                 or not configured or len(set(configured)) != len(configured)
                 or not any(value in configured for value in audiences)):
             raise Unauthorized()
-        if 'azp' in claims:
-            if not _string(claims['azp']) or claims['azp'] != profile.azp:
+        authorized = profile.allow_list.mapped('value')
+        if authorized:
+            if 'azp' in claims:
+                if not _string(claims['azp']) or claims['azp'] not in authorized:
+                    raise Unauthorized()
+            elif not profile.allow_missing_azp:
                 raise Unauthorized()
-        elif not profile.allow_missing_azp:
-            raise Unauthorized()
         return claims
     
     def get_public_key(self, header):
@@ -732,6 +732,39 @@ class OidcPolicySnapshot(models.Model):
                 snapshot.issuer_id.id, snapshot.id, self.env.uid,
                 'snapshot_invalidated', fields.Datetime.now())
         return True
+
+
+class OidcAuthorizedParty(models.Model):
+    _name = 'oidc.issuer.register.authorized.party'
+    _description = 'Resource Issuer Authorized Party'
+    _rec_name = 'value'
+
+    value = fields.Char(required=True, trim=False)
+    issuer_id = fields.Many2one('oidc.issuer.register', required=True, ondelete='cascade', index=True)
+    _sql_constraints = [('authorized_party_unique', 'unique(issuer_id, value)',
+                         'Authorized party must be unique per issuer.')]
+
+    @api.constrains('value')
+    def _check_value(self):
+        for record in self:
+            if not _exact_string(record.value):
+                raise ValidationError('An exact nonempty authorized party is required.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self.env['oidc.issuer.register'].browse(
+            [values['issuer_id'] for values in vals_list if values.get('issuer_id')])._check_draft_state()
+        return super(OidcAuthorizedParty, self).create(vals_list)
+
+    def write(self, values):
+        self.mapped('issuer_id')._check_draft_state()
+        if values.get('issuer_id'):
+            self.env['oidc.issuer.register'].browse(values['issuer_id'])._check_draft_state()
+        return super(OidcAuthorizedParty, self).write(values)
+
+    def unlink(self):
+        self.mapped('issuer_id')._check_draft_state()
+        return super(OidcAuthorizedParty, self).unlink()
 
 
 class OidcResourceAudience(models.Model):
