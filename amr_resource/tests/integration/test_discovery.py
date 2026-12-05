@@ -48,6 +48,12 @@ class TestDiscoveryIntegration(TransactionCase):
         self.issuer.active = False
         before = [self.issuer[name] for name in self.fields]
         response = {'issuer': self.issuer.issuer, 'jwks_uri': 'https://new.example/jwks'}
+        with patch('odoo.addons.amr_resource.models.trust_registry.fetch_json', return_value=response) as fetch, \
+             self.assertRaises(ValidationError):
+            self.issuer.with_context(active_test=False).action_discover_endpoints()
+        fetch.assert_not_called()
+        self.assertEqual([self.issuer[name] for name in self.fields], before)
+        self.issuer.active = True
         with patch('odoo.addons.amr_resource.models.trust_registry.fetch_json', return_value=response), \
              patch('odoo.addons.amr_resource.models.trust_registry.preflight_endpoint'):
             self.issuer.action_discover_endpoints()

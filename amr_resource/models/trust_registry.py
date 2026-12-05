@@ -184,9 +184,9 @@ class OidcResourceIssuer(models.Model):
         self.env.cr.execute('SELECT id FROM oidc_issuer_register WHERE id = %s FOR UPDATE', (self.id,))
         if not self.env.cr.fetchone():
             raise ValidationError(_('Discovery requires a saved draft issuer.'))
-        self.invalidate_cache(['state', 'issuer'])
+        self.invalidate_cache(['state', 'issuer', 'active'])
         self.check_access_rule('write')
-        if not self.id or self.state != 'draft':
+        if not self.id or self.state != 'draft' or not self.active:
             raise ValidationError(_('Discovery requires a saved draft issuer.'))
         original_issuer = self.issuer
         try:
@@ -208,9 +208,9 @@ class OidcResourceIssuer(models.Model):
                     values[name] = value
         if invalid:
             raise ValidationError(_('Invalid discovery endpoints: %s') % ', '.join(invalid))
-        self.invalidate_cache(['state', 'issuer'])
+        self.invalidate_cache(['state', 'issuer', 'active'])
         self.check_access_rule('write')
-        if self.state != 'draft' or self.issuer != original_issuer:
+        if not self.active or self.state != 'draft' or self.issuer != original_issuer:
             raise ValidationError(_('Discovery requires an unchanged draft issuer.'))
         if values:
             self.write(values)

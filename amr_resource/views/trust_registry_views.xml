@@ -62,7 +62,7 @@
                         </group>
                         <notebook>
                             <page string="Static endpoints">
-                                <button name="action_discover_endpoints" type="object" string="Discover Endpoints" groups="amr_resource.group_oidc_trust_admin" states="draft"/>
+                                <button name="action_discover_endpoints" type="object" string="Discover Endpoints" groups="amr_resource.group_oidc_trust_admin" attrs="{'invisible': ['|', ('active', '=', False), ('state', '!=', 'draft')]}"/>
                                 <group string="Static Endpoints" >
                                     <field name="jwks_uri" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
                                     <field name="token_endpoint" attrs="{'readonly': [('state', '!=', 'draft')]}"/>

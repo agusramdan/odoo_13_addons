@@ -8,5 +8,19 @@
             <field name="purpose">access_token_verification</field>
             <field name="support_state">supported</field>
         </record>
+        <record id="algorithm_rs384" model="oidc.algorithm">
+            <field name="name">RS384</field>
+            <field name="key_family">RSA</field>
+            <field name="min_key_bits">2048</field>
+            <field name="purpose">access_token_verification</field>
+            <field name="support_state">supported</field>
+        </record>
+        <record id="algorithm_rs512" model="oidc.algorithm">
+            <field name="name">RS512</field>
+            <field name="key_family">RSA</field>
+            <field name="min_key_bits">2048</field>
+            <field name="purpose">access_token_verification</field>
+            <field name="support_state">supported</field>
+        </record>
     </data>
 </odoo>
