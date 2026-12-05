@@ -8,9 +8,10 @@ from odoo.exceptions import AccessError, ValidationError
 from werkzeug.exceptions import Unauthorized
 
 ALGORITHM_CATALOG = __import__('types').MappingProxyType({
-    'RS256': __import__('types').MappingProxyType({
+    name: __import__('types').MappingProxyType({
         'key_family': 'RSA', 'min_key_bits': 2048,
-        'purpose': 'access_token_verification', 'support_state': 'supported'}),
+        'purpose': 'access_token_verification', 'support_state': 'supported'})
+    for name in ('RS256', 'RS384', 'RS512')
 })
 
 class OidcAlgorithm(models.Model):

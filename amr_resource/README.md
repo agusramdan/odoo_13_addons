@@ -29,7 +29,7 @@ Standar tidak menetapkan urutan mapping, aturan fallback, ACL, atau cara memilih
 
 ## Batas katalog algoritma
 
-Katalog RS256 tidak menjamin kemampuan verifikasi setiap issuer. Verifikasi JWT juga memerlukan policy algoritma yang aktif dan metadata kunci yang sesuai: `kid` harus cocok, kunci RSA untuk signature, serta `alg` dan `key_ops` bila tersedia harus sesuai. Metadata discovery bukan bukti dukungan verifikasi access token.
+Katalog RS256 tidak menjamin kemampuan verifikasi setiap issuer. Katalog juga mendukung RS384 dan RS512. Verifikasi JWT juga memerlukan policy algoritma yang aktif dan metadata kunci yang sesuai: `kid` harus cocok, kunci RSA untuk signature, serta `alg` dan `key_ops` bila tersedia harus sesuai. Metadata discovery bukan bukti dukungan verifikasi access token.
 
 ## Audit sebelum upgrade policy JWT
 
@@ -38,7 +38,7 @@ Upgrade dapat memutus autentikasi JWT issuer lama: policy kosong atau seluruh al
 Sebelum upgrade, trust admin perlu:
 
 1. Inventarisasi semua issuer JWT aktif, termasuk yang sudah production; periksa Algorithm Policy dan kunci/JWKS yang dipercaya tanpa mencatat token atau secret.
-2. Untuk setiap issuer JWT, pastikan minimal satu algoritma aktif yang didukung (saat ini RS256) cocok dengan algoritma kunci dan token yang sah. Jangan mengaktifkan algoritma yang tidak dipercaya hanya untuk menghindari penolakan.
+2. Untuk setiap issuer JWT, pastikan minimal satu algoritma aktif yang didukung (saat ini RS256, RS384, dan RS512) cocok dengan algoritma kunci dan token yang sah. Jangan mengaktifkan algoritma yang tidak dipercaya hanya untuk menghindari penolakan.
 3. Rencanakan backup, rollback, dan perubahan terotorisasi; uji upgrade serta autentikasi pada lingkungan disposable sebelum rollout. Jika policy perlu diubah, pindahkan issuer ke draft, atur policy, lalu kembalikan ke production sesuai prosedur yang disetujui. Jadwalkan potensi gangguan dan verifikasi setelah upgrade.
 
 ## Batas produk

@@ -20,7 +20,7 @@ class DiscoveryTest(unittest.TestCase):
         class Issuer(module.OidcResourceIssuer):
             id = 1
             state = 'draft'
-            active = False
+            active = True
             def __init__(self):
                 self.issuer = issuer
                 self.values = {}
@@ -39,6 +39,15 @@ class DiscoveryTest(unittest.TestCase):
             def write(self, values):
                 self.values.update(values)
         return Issuer()
+
+    def test_archived_issuer_rejected_before_fetch(self):
+        record = self.issuer()
+        record.active = False
+        with patch.object(self.module, 'fetch_json') as fetch, \
+                self.assertRaises(self.module.ValidationError):
+            record.action_discover_endpoints()
+        fetch.assert_not_called()
+        self.assertEqual(record.values, {})
 
     def test_discovery_overwrites_valid_endpoints(self):
         record = self.issuer()
@@ -126,6 +135,17 @@ class DiscoveryTest(unittest.TestCase):
             record.action_discover_endpoints()
         self.assertEqual(record.values, {})
 
+    def test_archived_during_fetch_rejects_write(self):
+        record = self.issuer()
+        def fetch(url):
+            record.active = False
+            return {'issuer': record.issuer, 'jwks_uri': 'https://keys.example/jwks'}
+        with patch.object(self.module, 'fetch_json', side_effect=fetch), \
+                patch.object(self.module, 'preflight_endpoint'), \
+                self.assertRaises(self.module.ValidationError):
+            record.action_discover_endpoints()
+        self.assertEqual(record.values, {})
+
     def test_changed_issuer_during_fetch_rejects_write(self):
         record = self.issuer()
         original = record.issuer
@@ -136,6 +156,27 @@ class DiscoveryTest(unittest.TestCase):
                 patch.object(self.module, 'preflight_endpoint'), \
                 self.assertRaises(self.module.ValidationError):
             record.action_discover_endpoints()
+        self.assertEqual(record.values, {})
+
+    def test_archived_button_is_hidden(self):
+        import ast
+        import xml.etree.ElementTree as ET
+        view = ET.parse(str(Path(__file__).resolve().parents[2] / 'views' / 'trust_registry_views.xml'))
+        button = view.find(".//button[@name='action_discover_endpoints']")
+        invisible = ast.literal_eval(button.attrib['attrs'])['invisible']
+        self.assertIn(('active', '=', False), invisible)
+        self.assertIn(('state', '!=', 'draft'), invisible)
+
+    def test_stale_active_cache_is_invalidated_before_fetch(self):
+        record = self.issuer()
+        def invalidate(fields):
+            if 'active' in fields:
+                record.active = False
+        record.invalidate_cache = invalidate
+        with patch.object(self.module, 'fetch_json') as fetch, \
+                self.assertRaises(self.module.ValidationError):
+            record.action_discover_endpoints()
+        fetch.assert_not_called()
         self.assertEqual(record.values, {})
 
     def test_stale_draft_cache_is_invalidated_before_fetch(self):
