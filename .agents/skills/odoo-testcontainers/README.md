@@ -27,12 +27,24 @@ Check the host and run the CLI from the repository root:
 
 ```sh
 python .agents/skills/odoo-testcontainers/scripts/doctor.py \
-  --repo . --odoo-version 13 --module amr_service_client
+  --repo . --odoo-version 13 --module amr_service_client --mode integration
 python .agents/skills/odoo-testcontainers/scripts/run_test.py \
   --repo . --module amr_service_client --mode integration
 ```
 
-The standalone doctor checks for both local `odoo:13.0` and `postgres:10`, regardless of the mode you intend to run. The runner invokes doctor with mode-specific image requirements. A blocked doctor returns individual checks as JSON. The runner reports `DOCTOR_FAILED` without those details.
+Doctor accepts `--mode` and the same image selectors as the runner: `--dockerfile`, `--odoo-image` (or `--browser-image`), `--selenium-image`, and `--selenium-dockerfile`. Specify the same mode and selectors for equivalent image and build-input checks. Without `--mode`, doctor preserves the general check for local `odoo:13.0` and `postgres:10`.
+
+For example, verify a separate Selenium setup with:
+
+```sh
+python .agents/skills/odoo-testcontainers/scripts/doctor.py \
+  --repo . --module amr_resource --mode browser \
+  --odoo-image odoo-test:local --selenium-image selenium-test:local
+```
+
+Doctor returns boolean `checks` and `details` as JSON. `details.images` lists required local images, missing or unavailable images, and whether they were checked. `details.build` lists missing input files and indicates `not_built`: doctor does not build images, parse custom Dockerfiles, verify `.dockerignore` contents, install dependencies, or prove a build can succeed. `details.suggested_actions` explains failed checks. A runner blocked by doctor includes the same result under its `doctor` field.
+
+Memory checks use the lower of host available memory and remaining cgroup v2 memory when readable. A readable finite limit is marked `observed`. An unreadable or unlimited cgroup reading is marked `unknown_or_unlimited`. Unreadable ancestor limits can leave the observed value incomplete. Docker storage is `unknown` unless a local Docker root path can be observed. `local_path_observed` is only a filesystem observation because a Unix socket can be forwarded. Neither an unknown Docker storage location nor a local path observation proves daemon storage capacity. No build or container is started by doctor.
 
 The Python package also installs `odoo-testcontainers` and `odoo-testcontainers-doctor` entry points. Discovery as an agent skill does not install Python dependencies.
 
@@ -141,7 +153,7 @@ The separate Selenium workflow is experimental and has only been exercised with 
 | `--test-tags SELECTOR` | Odoo native test selector for `integration`, `upgrade`, or HttpCase browser mode. Not accepted in Selenium mode. |
 | `--timeout SECONDS` | Provisioning and execution deadline, from 1 to 3600 seconds. Default 900. Validation and cleanup have separate timing. |
 | `--report-dir PATH` | Report root inside the repository's `.test-results` directory. Default `.test-results`. |
-| `--dry-run` | Run doctor and validate addon discovery and archive, then return `NOT_RUN` without building or starting test containers. Docker and doctor prerequisites are still required. This does not confirm the Selenium image exists or that the unit runner scripts are present. |
+| `--dry-run` | Run doctor and validate addon discovery and archive, then return `NOT_RUN` without building or starting test containers. Docker and doctor prerequisites are still required. The preflight checks local Selenium image availability and required unit-runner scripts, but does not build images or inspect custom build contexts. |
 | `--trust-addons` | Permit provisional interpretation of trusted test output and exit status. Use only when all loaded code, images, and the daemon are trusted. It does not enable verified PASS. |
 | `--keep-on-failure` | Currently rejected because retained containers conflict with Ryuk cleanup. |
 
@@ -178,8 +190,8 @@ The automated cleanup command is disabled because labels do not authenticate own
 ## Troubleshooting and validation
 
 - `INVALID_CONFIGURATION` can mean an unsupported key, an unquoted numeric version, an invalid timeout, or a report path outside `.test-results`.
-- `DOCTOR_FAILED` can result from missing host dependencies, Docker access, disk or memory, image availability, module discovery, or configuration. Run the standalone doctor for details and account for its image checks described above.
-- `INVALID_DOCKERFILE` or `INVALID_SELENIUM_DOCKERFILE` means the supplied file or expected default cannot be opened as a file.
+- `DOCTOR_FAILED` can result from missing host dependencies, Docker access, disk or memory, image availability, module discovery, or configuration. Inspect the included `doctor` checks and suggested actions, or run standalone doctor with the same mode and image options.
+- A failed `build_inputs` check identifies missing Dockerfiles or required default build and unit-runner files. The `not_built` status does not confirm that the Dockerfile or dependencies can be built.
 - Default Odoo images contain an older Python trust store. In environments using a TLS-intercepting proxy, pip can fail certificate verification. Configure the build with the environment's trusted CA and keep TLS verification enabled. Browser image builds additionally need access to `archive.debian.org` for Debian Buster packages. In the current cloud environment, that destination returned HTTP 403 under the restricted network policy.
 - `UNKNOWN_ERROR` and `TIMEOUT` do not identify the failing test. Check the selected image, repository requirements, image build and daemon availability. The report intentionally withholds raw logs.
 
