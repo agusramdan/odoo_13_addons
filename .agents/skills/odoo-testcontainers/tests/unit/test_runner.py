@@ -16,7 +16,7 @@ class RunnerTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(ROOT / 'scripts/run_test.py'), '--help'],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0)
-        self.assertIn('{install,integration,upgrade}', result.stdout)
+        self.assertIn('{install,integration,upgrade,browser,unit}', result.stdout)
         command = odoo_command('test_odoo13_demo_123', 'demo', 'integration')
         self.assertIn('--init=demo', command)
         self.assertIn('--test-enable', command)
@@ -192,6 +192,97 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(evaluate(0, failure, 'integration', 'installed', 'demo', trusted=True, log_complete=True), 'TEST_ASSERTION_FAILED')
         self.assertEqual(evaluate(1, complete + run, 'integration', 'installed', 'demo', trusted=True, log_complete=True), 'UNKNOWN_ERROR')
         self.assertEqual(evaluate(0, complete + run, 'integration', 'installed', 'demo', trusted=True, log_complete=True), 'PASS')
+
+    def test_cleanup_timeout_during_stop_and_close_attempts_next_resource(self):
+        code = '''
+import time
+from types import SimpleNamespace
+from lib.runner import cleanup_resources
+class Slow:
+    def stop(self):
+        time.sleep(2)
+class Close:
+    def close(self):
+        time.sleep(2)
+class Next:
+    def stop(self):
+        print('next', flush=True)
+slow = Slow()
+slow._docker = SimpleNamespace(client=Close())
+print(cleanup_resources([slow, Next()], None, [], timeout=1), flush=True)
+'''
+        result = subprocess.run([sys.executable, '-c', code], cwd=ROOT,
+                                capture_output=True, text=True, timeout=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['next', 'NOT_VERIFIED'])
+
+    def test_cleanup_rejects_active_caller_timer_without_replacing_it(self):
+        import signal
+        from lib.runner import cleanup_resources
+        previous = signal.getsignal(signal.SIGALRM)
+        handler = lambda signum, frame: None
+        try:
+            signal.signal(signal.SIGALRM, handler)
+            signal.setitimer(signal.ITIMER_REAL, 30, 2)
+            with self.assertRaises(RuntimeError):
+                cleanup_resources([], None, [])
+            remaining, interval = signal.getitimer(signal.ITIMER_REAL)
+            self.assertGreater(remaining, 25)
+            self.assertEqual(interval, 2)
+            self.assertIs(signal.getsignal(signal.SIGALRM), handler)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def test_cleanup_closes_client_when_stop_fails(self):
+        from unittest.mock import Mock
+        from testcontainers.core.container import DockerContainer
+        from lib.runner import cleanup_resources
+        resource = DockerContainer.__new__(DockerContainer)
+        resource._docker = Mock()
+        resource._container = Mock()
+        resource._container.remove.side_effect = RuntimeError('remove failed')
+        self.assertEqual(cleanup_resources([resource], None, []), 'CLEANUP_FAILED')
+        resource._docker.client.close.assert_called_once()
+
+    def test_cleanup_failure_takes_precedence_over_uncertainty(self):
+        from unittest.mock import Mock
+        from lib.runner import cleanup_resources
+        network = Mock()
+        network.remove.side_effect = RuntimeError('remove failed')
+        self.assertEqual(cleanup_resources([], network, ['NOT_VERIFIED']), 'CLEANUP_FAILED')
+        self.assertEqual(cleanup_resources([], None, ['NOT_VERIFIED']), 'NOT_VERIFIED')
+
+    def test_cleanup_failure_takes_precedence_over_timeout(self):
+        import time
+        from unittest.mock import Mock
+        from lib.runner import cleanup_resources
+        resource = Mock()
+        resource.stop.side_effect = RuntimeError('stop failed')
+        network = Mock()
+        network.remove.side_effect = lambda: time.sleep(3)
+        self.assertEqual(cleanup_resources([resource], network, [], timeout=1), 'CLEANUP_FAILED')
+
+    def test_cleanup_stops_uncreated_wrappers(self):
+        from unittest.mock import Mock
+        from lib.runner import cleanup_resources
+        for name in ('postgres', 'odoo'):
+            with self.subTest(wrapper=name):
+                resource = Mock()
+                resource._container = None
+                self.assertEqual(cleanup_resources([resource], None, []), 'PASS')
+                resource.stop.assert_called_once()
+
+    def test_network_client_close_deadline_reports_unverified(self):
+        import time
+        from types import SimpleNamespace
+        from lib.runner import cleanup_resources
+        def close():
+            time.sleep(3)
+        candidate = SimpleNamespace(_docker=SimpleNamespace(client=SimpleNamespace(close=close)))
+        start = time.monotonic()
+        self.assertEqual(cleanup_resources([], None, [], timeout=1, network_candidate=candidate), 'NOT_VERIFIED')
+        self.assertLess(time.monotonic() - start, 2.5)
 
     def test_cleanup_deadline_reports_unverified(self):
         import time

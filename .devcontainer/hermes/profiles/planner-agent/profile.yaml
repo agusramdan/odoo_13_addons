@@ -1,0 +1,2 @@
+description: Translates .runtime/spec.md and .runtime/acceptance-criteria.md into a concrete technical design and atomic, dependency-ordered .runtime/plan.md without modifying production code.
+description_auto: false

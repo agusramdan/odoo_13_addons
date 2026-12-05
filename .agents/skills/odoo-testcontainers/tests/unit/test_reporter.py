@@ -13,7 +13,7 @@ class ReporterTests(unittest.TestCase):
     def test_reports_withhold_untrusted_values_and_identify_synthetic_junit(self):
         result = {'run_id': 'abc', 'result': 'UNKNOWN_ERROR', 'cleanup': 'PASS',
                   'native_test_count': None, 'phase': 'target',
-                  'provisional_evidence': 'OBSERVED_SUCCESS_NOT_VERIFIED',
+                  'provisional_evidence': 'OBSERVED_SUCCESS_NOT_VERIFIED', 'diagnostic': 'IMAGE_BUILD_FAILED',
                   'raw_log': 'test-only-password', 'token': 'test-only-token'}
         with tempfile.TemporaryDirectory() as temp:
             path = write_reports(temp, result)
@@ -27,6 +27,7 @@ class ReporterTests(unittest.TestCase):
             self.assertIsNone(env['git_commit'])
             diagnosis = json.loads((path / 'diagnostics.json').read_text())
             self.assertEqual(diagnosis['phase'], 'target')
+            self.assertEqual(diagnosis['diagnostic'], 'IMAGE_BUILD_FAILED')
             self.assertIsNone(diagnosis['fingerprint'])
             suite = ET.parse(path / 'junit.xml').getroot()
             self.assertIn('synthetic', suite.attrib['name'])
@@ -47,7 +48,7 @@ class ReporterTests(unittest.TestCase):
             self.assertNotIn('test-only-secret', ''.join(p.read_text() for p in path.iterdir()))
 
     def test_sensitive_values_in_known_fields_are_never_written(self):
-        fields = ('database', 'result', 'cleanup', 'phase', 'provisional_evidence',
+        fields = ('database', 'result', 'cleanup', 'phase', 'diagnostic', 'provisional_evidence',
                   'native_test_count', 'trusted_addons', 'duration_seconds', 'module',
                   'mode', 'odoo_version', 'postgres_version', 'origin_conflicts')
         for field in fields:

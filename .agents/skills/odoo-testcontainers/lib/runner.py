@@ -58,8 +58,12 @@ def bounded_log(container, limit=4 * 1024 * 1024):
     return data.decode('utf-8', errors='replace')
 
 
-def cleanup_resources(resources, network, uncertain, timeout=15):
+def cleanup_resources(resources, network, uncertain, timeout=15, network_candidate=None):
+    """CLI cleanup requires exclusive SIGALRM use and no active ITIMER_REAL."""
     import signal
+
+    if signal.getitimer(signal.ITIMER_REAL)[0]:
+        raise RuntimeError('cleanup requires no active SIGALRM timer')
 
     class CleanupTimeout(BaseException):
         pass
@@ -68,26 +72,37 @@ def cleanup_resources(resources, network, uncertain, timeout=15):
         raise CleanupTimeout()
 
     previous = signal.signal(signal.SIGALRM, expired)
-    signal.alarm(timeout)
     status = 'PASS'
+
+    def attempt(operation):
+        nonlocal status
+        # ponytail: signal deadlines are best effort; use process isolation for stronger bounds.
+        signal.alarm(timeout)
+        try:
+            operation()
+            return True
+        except CleanupTimeout:
+            if status != 'CLEANUP_FAILED':
+                status = 'NOT_VERIFIED'
+        except Exception:
+            status = 'CLEANUP_FAILED'
+        finally:
+            signal.alarm(0)
+        return False
+
     try:
         for resource in resources:
-            if resource is not None and resource._container is not None:
-                try:
-                    resource.stop()
-                except Exception:
-                    status = 'CLEANUP_FAILED'
+            if resource is not None:
+                if not attempt(resource.stop) and getattr(resource, '_docker', None) is not None:
+                    attempt(resource._docker.client.close)
         if network is not None:
-            try:
-                network.remove()
-            except Exception:
-                status = 'CLEANUP_FAILED'
-    except CleanupTimeout:
-        status = 'NOT_VERIFIED'
+            attempt(network.remove)
+        if network_candidate is not None:
+            attempt(network_candidate._docker.client.close)
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, previous)
-    return 'NOT_VERIFIED' if uncertain else status
+    return 'NOT_VERIFIED' if uncertain and status == 'PASS' else status
 
 
 def create_resource(uncertain, operation):
@@ -115,6 +130,36 @@ def discover(repo, module):
     if len(matches) != 1:
         raise ValueError('module missing or ambiguous')
     return matches[0]
+
+
+def archive_id(archive):
+    import hashlib
+    return 'sha256:' + hashlib.sha256(archive).hexdigest()
+
+
+def local_image_id(client, reference):
+    """Resolve a local immutable image ID, never implicitly pulling a tag."""
+    identity = client.images.get(reference).id
+    if not isinstance(identity, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', identity):
+        raise ValueError('invalid image identity')
+    return identity
+
+
+def runtime_identity(client, image, archive):
+    return {'postgres_image_id': local_image_id(client, 'postgres:10'),
+            'odoo_image_id': local_image_id(client, image),
+            'addon_archive_id': archive_id(archive)}
+
+
+def verify_daemon(client, expected):
+    actual = client.info().get('ID')
+    if not isinstance(expected, str) or not expected or actual != expected:
+        raise ValueError('Docker daemon identity mismatch')
+
+
+def verify_container_image(container, expected):
+    if container.attrs.get('Image') != expected:
+        raise ValueError('container image identity mismatch')
 
 
 def image_addon_conflicts(container, archive):
@@ -146,16 +191,22 @@ def image_addon_conflicts(container, archive):
     return conflicts
 
 
-def odoo_command(database, module, mode):
+def odoo_command(database, module, mode, test_tags=None):
     if not re.fullmatch(r'test_odoo13_[a-z0-9_]+', database) or not re.fullmatch(r'[a-z][a-z0-9_]*', module):
         raise ValueError('invalid database or module')
-    if mode not in ('install', 'integration', 'upgrade'):
+    if test_tags is not None and (mode == 'install' or not test_tags.strip()):
+        raise ValueError('test selector requires integration or upgrade mode')
+    if mode not in ('install', 'integration', 'upgrade', 'browser'):
         raise ValueError('unsupported mode')
+    if mode == 'browser' and not test_tags:
+        raise ValueError('browser requires explicit test selector')
     command = ['odoo', '--database=' + database, '--db_host=db', '--db_user=odoo',
                '--addons-path=/mnt/extra-addons,/usr/lib/python3/dist-packages/odoo/addons',
-               ('--update=' if mode == 'upgrade' else '--init=') + module, '--without-demo=all', '--stop-after-init', '--no-http']
-    if mode in ('integration', 'upgrade'):
-        command += ['--test-enable', '--test-tags=/' + module]
+               ('--update=' if mode == 'upgrade' else '--init=') + module, '--without-demo=all', '--stop-after-init']
+    if mode != 'browser':
+        command.append('--no-http')
+    if mode in ('integration', 'upgrade', 'browser'):
+        command += ['--test-enable', '--test-tags=' + (test_tags or '/' + module)]
     return command
 
 
@@ -181,11 +232,14 @@ def native_count(log, module, allow_error=False):
 
 
 def target_evidence(exit_code, log, mode, state, module, trusted, log_complete=False):
-    observed = evaluate(exit_code, log, 'integration' if mode == 'upgrade' else mode, state, module, trusted=True, log_complete=log_complete) if trusted else 'NOT_VERIFIED'
+    observed = evaluate(exit_code, log, 'integration' if mode in ('upgrade', 'browser') else mode, state, module, trusted=True, log_complete=log_complete) if trusted else 'NOT_VERIFIED'
     result = evaluate(exit_code, log, mode, state, module, trusted=False, log_complete=log_complete)
+    # ponytail: generic Odoo counts cannot prove HttpCase launched a browser.
+    if mode == 'browser' and observed == 'PASS':
+        observed = 'UNKNOWN_ERROR'
     if trusted and observed in ('NO_TESTS_EXECUTED', 'TEST_ASSERTION_FAILED'):
         result = observed
-    count = native_count(log, module, allow_error=True) if trusted and log_complete and mode in ('integration', 'upgrade') else None
+    count = native_count(log, module, allow_error=True) if trusted and log_complete and mode in ('integration', 'upgrade', 'browser') else None
     return result, 'OBSERVED_SUCCESS_NOT_VERIFIED' if observed == 'PASS' else observed, count
 
 
@@ -212,8 +266,8 @@ def evaluate(exit_code, log, mode, state=None, module=None, trusted=False, log_c
         if count == 0:
             return 'NO_TESTS_EXECUTED'
         if count is not None:
-            # ponytail: script logs cannot prove migration effects; add an effect verifier.
-            return 'UNKNOWN_ERROR' if mode == 'upgrade' else 'PASS'
+            # ponytail: generic counts prove neither migration effects nor browser execution.
+            return 'UNKNOWN_ERROR' if mode in ('upgrade', 'browser') else 'PASS'
     if exit_code:
         # ponytail: nonzero exit is ambiguous without a matched summary or log context.
         return 'UNKNOWN_ERROR'

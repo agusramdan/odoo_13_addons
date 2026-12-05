@@ -1,64 +1,115 @@
 FROM python:3.14-slim-bookworm
 
-COPY requirements-hermes.txt /tmp/requirements-hermes.txt
-
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy
 
-# 1. Install tool dasar dev, git, ssh, dan postgresql-client (psql)
+# 1. Install tool dasar dev, git, ssh, postgresql-client, library WeasyPrint (PDF), & Chromium (headless browser)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
+    build-essential \
     ca-certificates \
+    chromium \
     curl \
+    fonts-dejavu-core \
+    fonts-liberation \
+    fonts-noto-color-emoji \
+    g++ \
     git \
     jq \
     less \
+    libasound2 \
+    libatk-bridge2.0-0 \
+    libatk1.0-0 \
+    libcups2 \
+    libdrm2 \
+    libffi-dev \
+    libgbm1 \
+    libgdk-pixbuf-2.0-0 \
+    libnspr4 \
+    libnss3 \
+    libpango-1.0-0 \
+    libpangocairo-1.0-0 \
+    libxcb1 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxkbcommon0 \
+    libxrandr2 \
+    libxshmfence1 \
     openssh-client \
     postgresql-client \
     procps \
     ripgrep \
+    shared-mime-info \
     sudo \
     tmux \
     && rm -rf /var/lib/apt/lists/*
 
-# 2. Ambil binary uv, docker-cli, dan plugin docker-compose v2 secara ringan
+# 2. Ambil binary uv, docker-cli, plugin docker-compose v2, dan Node.js 22 (untuk Codex CLI)
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker/compose-bin:latest /docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
-# 3. Buat user non-root 'dev' (UID/GID 1000) agar sinkron dengan kontainer Odoo
+# 3. Buat user non-root 'dev' (UID/GID 1000) dan grup docker agar sinkron dengan kontainer Odoo & socket host
 ARG USERNAME=dev
 ARG USER_UID=1000
 ARG USER_GID=1000
+ARG DOCKER_GID=999
 
-RUN groupadd --gid ${USER_GID} ${USERNAME} \
-    && useradd --uid ${USER_UID} --gid ${USER_GID} -m -s /bin/bash ${USERNAME} \
+RUN groupadd -o --gid ${USER_GID} ${USERNAME} \
+    && (groupadd -o --gid ${DOCKER_GID} docker || groupmod -o --gid ${DOCKER_GID} docker) \
+    && useradd --uid ${USER_UID} --gid ${USER_GID} -G docker -m -s /bin/bash ${USERNAME} \
     && echo "${USERNAME} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME} \
     && chmod 0440 /etc/sudoers.d/${USERNAME}
 
-# Siapkan direktori workspace dan persistensi memory Hermes
-RUN mkdir -p /workspace /home/${USERNAME}/.hermes \
-    && chown -R ${USER_UID}:${USER_GID} /workspace /home/${USERNAME}/.hermes
+# Siapkan direktori workspace, symlink /repo, memory Hermes, dan konfigurasi agents
+RUN mkdir -p /workspace /home/${USERNAME}/.hermes /home/${USERNAME}/.agents \
+    && ln -sfn /workspace /repo \
+    && chown -R ${USER_UID}:${USER_GID} /workspace /home/${USERNAME}/.hermes /home/${USERNAME}/.agents
 
-# 4. Beralih ke user dev & install Hermes Agent + Graphify
+COPY --chown=${USER_UID}:${USER_GID} hermes/ /home/${USERNAME}/.hermes/
+
+# 4. Beralih ke user dev & atur environment variables
 USER ${USERNAME}
-ENV PATH="/home/${USERNAME}/hermes-agent/.venv/bin:/home/${USERNAME}/.local/bin:${PATH}"
+ENV PATH="/home/${USERNAME}/hermes-agent/.venv/bin:/home/${USERNAME}/.local/bin:${PATH}" \
+    NPM_CONFIG_PREFIX="/home/${USERNAME}/.local" \
+    CHROME_BIN="/usr/bin/chromium" \
+    CHROMIUM_PATH="/usr/bin/chromium" \
+    PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="/usr/bin/chromium" \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1"
 
+# Salin requirements-hermes.txt tepat sebelum instalasi Python agar layer caching optimal
+COPY --chown=${USER_UID}:${USER_GID} requirements-hermes.txt /tmp/requirements-hermes.txt
+
+# 5. Install Hermes Agent, Playwright (Python), dan dependensi proyek ke .venv
 RUN git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /home/${USERNAME}/hermes-agent \
     && cd /home/${USERNAME}/hermes-agent \
     && uv venv --python 3.14 .venv \
-    && uv pip install --python .venv/bin/python -e . pytest \
-    && uv pip install --no-cache-dir -r /tmp/requirements-hermes.txt \
-    && .venv/bin/python -c "import ruamel.yaml, openai, rich, requests, httpx, pytest" \
-    && .venv/bin/hermes --version
+    && uv pip install --python .venv/bin/python --no-cache-dir -e . pytest playwright \
+    && uv pip install --python .venv/bin/python --no-cache-dir -r /tmp/requirements-hermes.txt \
+    && rm -f /tmp/requirements-hermes.txt \
+    && .venv/bin/python -c "import ruamel.yaml, openai, docker, testcontainers, rich, requests, httpx, pytest, playwright, psycopg" \
+    && .venv/bin/hermes --version 
+    
+# 6. Install graphifyy & mkdocs-with-pdf milik user 'dev' secara terisolasi via uv tool
+RUN uv tool install --python 3.14 graphifyy \
+    && uv tool install --python 3.14 mkdocs \
+        --with mkdocs-material \
+        --with mkdocs-with-pdf \
+        --with ruamel.yaml \
+    && uv cache clean \
+    && mkdocs --version \
+    && /home/${USERNAME}/.local/share/uv/tools/mkdocs/bin/python -c "import weasyprint, mkdocs_with_pdf, ruamel.yaml"
 
-# Install graphifyy milik user 'dev' (terisolasi Python 3.12 agar wheel stabil)
-RUN uv tool install --python 3.14 graphifyy
-
-# Salin konfigurasi kustom Hermes terlebih dahulu, baru daftarkan skill Graphify
-COPY --chown=${USERNAME}:${USERNAME} hermes/ /home/${USERNAME}/.hermes/
-# RUN graphify hermes install || graphify agents install
+# 7. Install OpenAI Codex CLI ke /home/dev/.local/bin
+RUN npm install -g @openai/codex \
+    && npm cache clean --force \
+    && codex --version
 
 WORKDIR /workspace
 
