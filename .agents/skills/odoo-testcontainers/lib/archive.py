@@ -5,7 +5,94 @@ import stat
 import tarfile
 import ast
 import re
+import subprocess
+import tempfile
 from pathlib import Path
+
+
+def git_dependency_archive(repo, revision, module):
+    """Archive an addon and its local dependencies from one immutable Git commit."""
+    root = Path(repo).resolve(strict=True)
+
+    def git(*arguments):
+        try:
+            return subprocess.run(
+                ['git', '--no-optional-locks', '-C', str(root), *arguments],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ).stdout
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ValueError('cannot read Git baseline') from exc
+
+    if not revision or revision.startswith('-'):
+        raise ValueError('invalid Git revision')
+    git_root = Path(os.fsdecode(git('rev-parse', '--show-toplevel').rstrip(b'\n'))).resolve(strict=True)
+    relative_root = root.relative_to(git_root)
+    commit = git('rev-parse', '--verify', '--end-of-options', revision + '^{commit}').decode('ascii').strip()
+    if not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', commit):
+        raise ValueError('invalid Git commit')
+    listing = git('ls-tree', '-r', '-z', '--full-tree', commit, '--', str(relative_root))
+    if len(listing) > 16 * 1024 * 1024:
+        raise ValueError('Git tree listing too large')
+    files = {}
+    for record in listing.split(b'\0'):
+        if not record:
+            continue
+        metadata, raw_path = record.split(b'\t', 1)
+        mode, kind, object_id = metadata.decode('ascii').split(' ')
+        path = Path(os.fsdecode(raw_path))
+        if path.is_absolute() or '..' in path.parts:
+            raise ValueError('invalid Git path')
+        path = path.relative_to(relative_root)
+        if mode not in ('100644', '100755') or kind != 'blob':
+            raise ValueError('Git baseline contains a link or submodule')
+        files[path] = object_id
+
+    def blob(object_id, limit):
+        size = int(git('cat-file', '-s', object_id))
+        if size > limit:
+            raise ValueError('Git baseline exceeds size limit')
+        data = git('cat-file', 'blob', object_id)
+        if len(data) != size:
+            raise ValueError('invalid Git object size')
+        return data
+
+    pending, selected, total = [module], set(), 0
+    with tempfile.TemporaryDirectory(prefix='odoo-git-baseline-') as temp:
+        destination = Path(temp)
+        while pending:
+            name = pending.pop()
+            if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+                raise ValueError('invalid dependency name')
+            if name in selected:
+                continue
+            selected.add(name)
+            manifests = [path for path in files if path.name == '__manifest__.py' and path.parent.name == name]
+            if not manifests:
+                if name == module:
+                    raise ValueError('missing baseline target')
+                continue
+            if len(manifests) != 1:
+                raise ValueError('ambiguous baseline addon')
+            manifest = manifests[0]
+            raw = blob(files[manifest], 1024 * 1024)
+            try:
+                parsed = ast.literal_eval(raw.decode('utf-8'))
+            except (SyntaxError, UnicodeError) as exc:
+                raise ValueError('invalid baseline manifest') from exc
+            if not isinstance(parsed, dict) or not isinstance(parsed.get('depends', []), list):
+                raise ValueError('invalid baseline dependencies')
+            pending.extend(parsed.get('depends', []))
+            for path, object_id in files.items():
+                if not path.is_relative_to(manifest.parent):
+                    continue
+                data = raw if path == manifest else blob(object_id, 64 * 1024 * 1024 - total)
+                total += len(data)
+                if total > 64 * 1024 * 1024:
+                    raise ValueError('Git baseline exceeds size limit')
+                target = destination / name / path.relative_to(manifest.parent)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+        return commit, dependency_archive(destination, module)
 
 
 def dependency_archive(repo, module):
