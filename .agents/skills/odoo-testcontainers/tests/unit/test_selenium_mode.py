@@ -62,6 +62,28 @@ class SeleniumModeTests(unittest.TestCase):
             self.assertEqual(created[3][1]['environment']['SELENIUM_REMOTE_URL'], 'http://selenium:4444/wd/hub')
             self.assertEqual(cleanup.call_args.args[0], list(reversed(containers)))
 
+            for log, expected_result, expected_diagnostic in (
+                    ('python3: No module named pytest', 'UNKNOWN_ERROR', 'DEPENDENCY_MISSING'),
+                    ('runner failed before pytest', 'UNKNOWN_ERROR', None),
+                    ('========== 1 failed in 0.10s ==========', 'TEST_ASSERTION_FAILED', None)):
+                with self.subTest(log=log):
+                    def create_failed(image, **kwargs):
+                        wrapped = create(image, **kwargs)
+                        wrapped.wait.return_value = {'StatusCode': 1}
+                        return wrapped
+                    client.containers.create.side_effect = create_failed
+                    with patch('testcontainers.core.network.Network', return_value=network), \
+                         patch('testcontainers.core.container.DockerContainer', side_effect=factory), \
+                         patch('testcontainers.core.container.Reaper.get_instance'), \
+                         patch('odoo_testcontainers.lib.selenium.image_addon_conflicts', return_value=[]), \
+                         patch('odoo_testcontainers.lib.selenium.bounded_log', return_value=log), \
+                         patch('odoo_testcontainers.lib.selenium.cleanup_resources', return_value='PASS'), \
+                         contextlib.redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(run_selenium(args, module, b'archive', None, False, None), 1)
+                    summary = json.loads(output.getvalue())
+                    self.assertEqual(summary['result'], expected_result)
+                    self.assertEqual(summary.get('diagnostic'), expected_diagnostic)
+
             created.clear()
             containers.clear()
             client.containers.create.side_effect = [

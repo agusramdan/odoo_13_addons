@@ -127,6 +127,8 @@ def main():
     password = secrets.token_hex(24)
     network_candidate = network = pg = app = None
     result, cleanup, test_count = 'UNKNOWN_ERROR', 'PASS', None
+    diagnostic = None
+    stage = 'NETWORK_SETUP_FAILED'
     phase, evidence, origin_conflicts = 'provisioning', None, None
     uncertain = []
     identity = {}
@@ -144,13 +146,17 @@ def main():
         verify_daemon(client, daemon_id)
         image_reference = args.browser_image if args.mode == 'browser' else 'odoo:13.0'
         if dockerfile:
+            stage = 'IMAGE_BUILD_FAILED'
             context = pathlib.Path(args.repo).resolve() if default_dockerfile else dockerfile.parent
             dockerfile_name = str(dockerfile.relative_to(context))
             built_image, _ = client.images.build(path=str(context), dockerfile=dockerfile_name, rm=True)
             image_reference = built_image.id
+        stage = 'IMAGE_RESOLUTION_FAILED'
         identity = runtime_identity(client, image_reference, target_archive)
+        stage = 'NETWORK_SETUP_FAILED'
         network = create_resource(uncertain, network_candidate.create)
         uncertain.clear()
+        stage = 'CONTAINER_OPERATION_FAILED'
         pg = DockerContainer(identity['postgres_image_id'], labels=labels, mem_limit='1g', nano_cpus=1000000000).with_env('POSTGRES_USER', 'odoo').with_env('POSTGRES_PASSWORD', password).with_network(network).with_network_aliases('db')
         verify_daemon(pg.get_docker_client().client, daemon_id)
         create_resource(uncertain, Reaper.get_instance)
@@ -160,6 +166,7 @@ def main():
         uncertain.clear()
         verify_container_image(pg.get_wrapped_container(), identity['postgres_image_id'])
         pg.get_wrapped_container().start()
+        stage = 'DATABASE_READINESS_FAILED'
         deadline = time.monotonic() + min(args.timeout, 120)
         while time.monotonic() < deadline:
             if pg.get_wrapped_container().exec_run(['pg_isready', '-U', 'odoo']).exit_code == 0:
@@ -169,6 +176,7 @@ def main():
             raise TimeoutError('database readiness')
         if args.mode == 'upgrade':
             phase = 'baseline'
+            stage = 'BASELINE_SETUP_FAILED'
             initial = odoo_command(db, args.module, 'install')
             image = identity['odoo_image_id']
             app = DockerContainer(image, labels=labels, mem_limit='2g', nano_cpus=2000000000).with_network(network)
@@ -194,6 +202,7 @@ def main():
             app.stop()
             app = None
         phase = 'target'
+        stage = 'CONTAINER_OPERATION_FAILED'
         archive = target_archive
         image = identity['odoo_image_id']
         app = DockerContainer(image, labels=labels, mem_limit='2g', nano_cpus=2000000000).with_env('PASSWORD', password).with_network(network).with_command(command)
@@ -210,6 +219,7 @@ def main():
             raise RuntimeError('source upload failed')
         wrapped.start()
         exit_code = wrapped.wait(timeout=args.timeout)['StatusCode']
+        stage = 'RESULT_EVALUATION_FAILED'
         log = bounded_log(wrapped)
         # Identifiers are validated by discover and database_name; no shell is used.
         query = "SELECT state FROM ir_module_module WHERE name = '%s'" % args.module
@@ -236,6 +246,8 @@ def main():
             elif not current.__suppress_context__ and current.__context__ is not None:
                 pending.append(current.__context__)
         result = 'ADDON_ORIGIN_CONFLICT' if origin_conflicts else ('TIMEOUT' if timed_out or time.monotonic() - start >= args.timeout else 'UNKNOWN_ERROR')
+        if not origin_conflicts:
+            diagnostic = stage
     finally:
         signal.alarm(0)
         # Ignore repeated termination signals while best-effort cleanup runs.
@@ -245,6 +257,7 @@ def main():
         for sig, handler in previous.items():
             signal.signal(sig, handler)
     summary = {'run_id': run_id, 'database': db, 'result': result, 'cleanup': cleanup, 'phase': phase, 'provisional_evidence': evidence, 'native_test_count': test_count, 'trusted_addons': args.trust_addons, 'duration_seconds': round(time.monotonic() - start, 2), 'module': args.module, 'mode': args.mode, 'odoo_version': args.odoo_version, 'postgres_version': args.postgres_version}
+    summary['diagnostic'] = diagnostic
     summary.update(identity)
     if baseline_archive is not None:
         summary['baseline_archive_id'] = archive_id(baseline_archive)

@@ -1,6 +1,7 @@
 """Run pytest browser tests against isolated Odoo and Selenium containers."""
 import json
 import pathlib
+import re
 import secrets
 import signal
 import time
@@ -32,6 +33,8 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
     password = secrets.token_hex(24)
     labels = {'managed-by': 'odoo-testcontainers', 'test-session': run_id}
     result, evidence, cleanup, phase = 'UNKNOWN_ERROR', None, 'PASS', 'provisioning'
+    diagnostic = None
+    stage = 'NETWORK_SETUP_FAILED'
     uncertain, resources, identity = [], [], {'addon_archive_id': archive_id(archive)}
     network_candidate = network = pg = odoo = browser = tests = None
     start = time.monotonic()
@@ -50,18 +53,22 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
         verify_daemon(client, daemon_id)
         odoo_ref = args.browser_image or 'odoo:13.0'
         if dockerfile:
+            stage = 'IMAGE_BUILD_FAILED'
             context = pathlib.Path(args.repo).resolve() if default_dockerfile else dockerfile.parent
             built, _ = client.images.build(path=str(context), dockerfile=str(dockerfile.relative_to(context)), rm=True)
             odoo_ref = built.id
         selenium_ref = args.selenium_image
         if selenium_dockerfile:
+            stage = 'IMAGE_BUILD_FAILED'
             built, _ = client.images.build(path=str(selenium_dockerfile.parent), dockerfile=selenium_dockerfile.name, rm=True)
             selenium_ref = built.id
+        stage = 'IMAGE_RESOLUTION_FAILED'
         pg_image = local_image_id(client, 'postgres:10')
         odoo_image = local_image_id(client, odoo_ref)
         selenium_image = local_image_id(client, selenium_ref)
         identity.update(postgres_image_id=pg_image, odoo_image_id=odoo_image,
                         selenium_image_id=selenium_image)
+        stage = 'NETWORK_SETUP_FAILED'
         network = create_resource(uncertain, network_candidate.create)
         uncertain.clear()
         create_resource(uncertain, Reaper.get_instance)
@@ -80,8 +87,10 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
             verify_container_image(container.get_wrapped_container(), image)
             return container
 
+        stage = 'CONTAINER_OPERATION_FAILED'
         pg = prepare(pg_image, 'db', environment={'POSTGRES_USER': 'odoo', 'POSTGRES_PASSWORD': password})
         pg.get_wrapped_container().start()
+        stage = 'DATABASE_READINESS_FAILED'
         deadline = time.monotonic() + min(args.timeout, 120)
         while time.monotonic() < deadline:
             if pg.get_wrapped_container().exec_run(['pg_isready', '-U', 'odoo']).exit_code == 0:
@@ -90,6 +99,7 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
         else:
             raise TimeoutError('database readiness')
 
+        stage = 'CONTAINER_OPERATION_FAILED'
         command = ['odoo', '--database=' + db, '--db_host=db', '--db_user=odoo',
                    '--addons-path=/mnt/extra-addons,/usr/lib/python3/dist-packages/odoo/addons',
                    '--init=' + module.name, '--without-demo=all', '--http-interface=0.0.0.0']
@@ -103,6 +113,7 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
         app.start()
         browser = prepare(selenium_image, 'selenium')
         browser.get_wrapped_container().start()
+        stage = 'BROWSER_READINESS_FAILED'
         # The Selenium image must provide Python, pytest and selenium for its test container.
         readiness = ("import json,urllib.request; "
                      "urllib.request.urlopen('http://odoo:8069/web/login', timeout=3); "
@@ -116,6 +127,7 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
             raise TimeoutError('Odoo or Selenium readiness')
 
         phase = 'target'
+        stage = 'CONTAINER_OPERATION_FAILED'
         path = '/tmp/' + module.name + '/tests/browser'
         tests = prepare(selenium_image, 'browser-tests', entrypoint=['python3'],
                         command=['-m', 'pytest', '-q', '--import-mode=importlib', '--rootdir=' + path,
@@ -129,19 +141,28 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
             raise RuntimeError('test upload failed')
         test_container.start()
         exit_code = test_container.wait(timeout=args.timeout)['StatusCode']
-        bounded_log(test_container)
+        stage = 'RESULT_EVALUATION_FAILED'
+        log = bounded_log(test_container)
         if args.trust_addons:
-            evidence = {0: 'OBSERVED_SUCCESS_NOT_VERIFIED', 1: 'TEST_ASSERTION_FAILED',
-                        5: 'NO_TESTS_EXECUTED'}.get(exit_code, 'UNKNOWN_ERROR')
-            if exit_code in (1, 5):
+            evidence = {0: 'OBSERVED_SUCCESS_NOT_VERIFIED', 5: 'NO_TESTS_EXECUTED'}.get(exit_code, 'UNKNOWN_ERROR')
+            if exit_code == 1 and re.search(r'(?m)^(?:=+\s*)?[^\n]*\b[1-9][0-9]* failed\b[^\n]*\bin [0-9.]+s(?:\s*=+)?$', log):
+                evidence = 'TEST_ASSERTION_FAILED'
+            elif exit_code == 1 and re.search(r'(?m)^.*No module named pytest$', log):
+                diagnostic = 'DEPENDENCY_MISSING'
+            if exit_code == 2 and re.search(r'(?m)^_+ ERROR collecting .+ _+$', log):
+                diagnostic = 'TEST_COLLECTION_FAILED'
+            if evidence in ('TEST_ASSERTION_FAILED', 'NO_TESTS_EXECUTED'):
                 result = evidence
         else:
             evidence = 'NOT_VERIFIED'
-        phase = 'target_evaluated'
+        if diagnostic != 'DEPENDENCY_MISSING':
+            phase = 'target_evaluated'
     except TimeoutError:
         result = 'TIMEOUT'
+        diagnostic = stage
     except Exception:
-        pass
+        if result != 'ADDON_ORIGIN_CONFLICT':
+            diagnostic = stage
     finally:
         signal.alarm(0)
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -154,6 +175,7 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
                'provisional_evidence': evidence, 'mode': 'browser', 'module': module.name,
                'odoo_version': args.odoo_version, 'postgres_version': args.postgres_version,
                'trusted_addons': args.trust_addons, 'duration_seconds': round(time.monotonic() - start, 2)}
+    summary['diagnostic'] = diagnostic
     summary.update(identity)
     if args.report_dir:
         try:
