@@ -55,6 +55,51 @@ class UnitModeTests(unittest.TestCase):
             self.assertEqual(client.images.build.call_args.kwargs['dockerfile'],
                              '.agents/skills/odoo-testcontainers/Dockerfile.unittest')
 
+            cases = [
+                (86, 'wrong runtime', 'UNKNOWN_ERROR', 'INVALID_RUNTIME'),
+                (87, 'pytest missing', 'UNKNOWN_ERROR', 'DEPENDENCY_MISSING'),
+                (1, 'runner raised before pytest', 'UNKNOWN_ERROR', None),
+                (1, '========== 2 failed, 1 passed in 0.10s ==========',
+                 'TEST_ASSERTION_FAILED', None),
+                (1, '4 failed, 202 passed, 1 warning in 0.60s',
+                 'TEST_ASSERTION_FAILED', None),
+                (2, '________ ERROR collecting test_example.py ________',
+                 'UNKNOWN_ERROR', 'TEST_COLLECTION_FAILED'),
+                (5, 'no tests ran', 'NO_TESTS_EXECUTED', None),
+            ]
+            for code, log, result, diagnostic in cases:
+                with self.subTest(exit_code=code, log=log):
+                    wrapped.wait.return_value = {'StatusCode': code}
+                    with patch('testcontainers.core.container.DockerContainer', return_value=container), \
+                         patch('testcontainers.core.container.Reaper.get_instance'), \
+                         patch('odoo_testcontainers.lib.unit.bounded_log', return_value=log), \
+                         patch('odoo_testcontainers.lib.unit.cleanup_resources', return_value='PASS'), \
+                         contextlib.redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(run_unit(args, module, b'archive', dockerfile), 1)
+                    summary = json.loads(output.getvalue())
+                    self.assertEqual(summary['result'], result)
+                    self.assertEqual(summary.get('diagnostic'), diagnostic)
+                    if diagnostic in ('INVALID_RUNTIME', 'DEPENDENCY_MISSING'):
+                        self.assertEqual(summary['phase'], 'target')
+
+            wrapped.wait.return_value = {'StatusCode': 86}
+            args.trust_addons = False
+            with patch('testcontainers.core.container.DockerContainer', return_value=container), \
+                 patch('testcontainers.core.container.Reaper.get_instance'), \
+                 patch('odoo_testcontainers.lib.unit.bounded_log', return_value=''), \
+                 patch('odoo_testcontainers.lib.unit.cleanup_resources', return_value='PASS'), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(run_unit(args, module, b'archive', dockerfile), 1)
+            self.assertNotIn('diagnostic', json.loads(output.getvalue()))
+
+            client.images.build.side_effect = RuntimeError('test-only-secret')
+            with patch('testcontainers.core.container.DockerContainer', return_value=container), \
+                 patch('odoo_testcontainers.lib.unit.cleanup_resources', return_value='PASS'), \
+                 contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(run_unit(args, module, b'archive', dockerfile), 1)
+            self.assertEqual(json.loads(output.getvalue())['diagnostic'], 'IMAGE_BUILD_FAILED')
+            self.assertNotIn('test-only-secret', output.getvalue())
+
     def test_missing_unit_directory_is_blocked(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(run_unit(SimpleNamespace(), Path(directory), b'', None), 2)

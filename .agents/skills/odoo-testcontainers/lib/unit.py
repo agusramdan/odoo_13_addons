@@ -1,6 +1,7 @@
 """Run isolated addon unit tests with the repository's unit-test runner."""
 import json
 import pathlib
+import re
 import signal
 import time
 import uuid
@@ -36,6 +37,8 @@ def run_unit(args, module, archive, dockerfile):
     run_id = uuid.uuid4().hex
     labels = {'managed-by': 'odoo-testcontainers', 'test-session': run_id}
     result, cleanup, evidence, phase = 'UNKNOWN_ERROR', 'PASS', None, 'provisioning'
+    diagnostic = None
+    stage = 'IMAGE_BUILD_FAILED'
     identity = {'addon_archive_id': archive_id(archive)}
     container = None
     uncertain = []
@@ -52,12 +55,16 @@ def run_unit(args, module, archive, dockerfile):
         container = DockerContainer('placeholder', labels=labels)
         client = container.get_docker_client().client
         built, _ = client.images.build(path=str(context), dockerfile=dockerfile_name, rm=True)
+        stage = 'IMAGE_RESOLUTION_FAILED'
         image = local_image_id(client, built.id)
         identity['odoo_image_id'] = image
+        stage = 'CONTAINER_OPERATION_FAILED'
         Reaper.get_instance()
         command = [
             '-B', '-c',
-            "import runpy,sys; assert sys.version_info[:3] == (3,7,3); "
+            "import importlib.util,runpy,sys; "
+            "sys.exit(86) if sys.version_info[:3] != (3,7,3) else None; "
+            "sys.exit(87) if importlib.util.find_spec('pytest') is None else None; "
             "sys.path.insert(0,'/tmp/scripts'); sys.argv=['run_tests.py','--addon',sys.argv[1]]; "
             "runpy.run_path('/tmp/scripts/run_tests.py',run_name='__main__')",
             '/mnt/extra-addons/' + module.name,
@@ -76,19 +83,27 @@ def run_unit(args, module, archive, dockerfile):
         phase = 'target'
         wrapped.start()
         exit_code = wrapped.wait(timeout=args.timeout)['StatusCode']
-        bounded_log(wrapped)
+        log = bounded_log(wrapped)
         if args.trust_addons:
-            evidence = {0: 'OBSERVED_SUCCESS_NOT_VERIFIED', 1: 'TEST_ASSERTION_FAILED',
-                        5: 'NO_TESTS_EXECUTED'}.get(exit_code, 'UNKNOWN_ERROR')
-            if exit_code in (1, 5):
+            evidence = {0: 'OBSERVED_SUCCESS_NOT_VERIFIED', 5: 'NO_TESTS_EXECUTED'}.get(exit_code, 'UNKNOWN_ERROR')
+            if exit_code == 1 and re.search(r'(?m)^(?:=+\s*)?[^\n]*\b[1-9][0-9]* failed\b[^\n]*\bin [0-9.]+s(?:\s*=+)?$', log):
+                evidence = 'TEST_ASSERTION_FAILED'
+            if exit_code == 2 and re.search(r'(?m)^_+ ERROR collecting .+ _+$', log):
+                diagnostic = 'TEST_COLLECTION_FAILED'
+            if exit_code in (86, 87):
+                diagnostic = 'INVALID_RUNTIME' if exit_code == 86 else 'DEPENDENCY_MISSING'
+            if evidence in ('TEST_ASSERTION_FAILED', 'NO_TESTS_EXECUTED'):
                 result = evidence
         else:
             evidence = 'NOT_VERIFIED'
-        phase = 'target_evaluated'
+        if diagnostic not in ('INVALID_RUNTIME', 'DEPENDENCY_MISSING'):
+            phase = 'target_evaluated'
     except TimeoutError:
         result = 'TIMEOUT'
+        diagnostic = stage
     except Exception:
         result = 'UNKNOWN_ERROR'
+        diagnostic = stage
     finally:
         signal.alarm(0)
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -101,6 +116,7 @@ def run_unit(args, module, archive, dockerfile):
                'provisional_evidence': evidence, 'mode': 'unit', 'module': module.name,
                'odoo_version': args.odoo_version, 'postgres_version': args.postgres_version,
                'trusted_addons': args.trust_addons, 'duration_seconds': round(time.monotonic() - start, 2)}
+    summary['diagnostic'] = diagnostic
     summary.update(identity)
     if args.report_dir:
         try:

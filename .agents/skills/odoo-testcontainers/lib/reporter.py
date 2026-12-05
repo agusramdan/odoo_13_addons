@@ -15,6 +15,10 @@ def safe_summary(result):
         'result': ('PASS', 'UNKNOWN_ERROR', 'NO_TESTS_EXECUTED', 'TEST_ASSERTION_FAILED', 'MODULE_INSTALL_FAILED', 'MODULE_UPGRADE_FAILED', 'ADDON_ORIGIN_CONFLICT', 'TIMEOUT'),
         'cleanup': ('PASS', 'CLEANUP_FAILED', 'NOT_VERIFIED'),
         'phase': ('provisioning', 'baseline', 'target', 'target_evaluated'),
+        'diagnostic': ('IMAGE_BUILD_FAILED', 'IMAGE_RESOLUTION_FAILED', 'CONTAINER_OPERATION_FAILED', 'NETWORK_SETUP_FAILED',
+                       'DATABASE_READINESS_FAILED', 'BROWSER_READINESS_FAILED', 'BASELINE_SETUP_FAILED',
+                       'RESULT_EVALUATION_FAILED', 'INVALID_RUNTIME', 'DEPENDENCY_MISSING',
+                       'TEST_COLLECTION_FAILED'),
         'provisional_evidence': ('NOT_VERIFIED', 'OBSERVED_SUCCESS_NOT_VERIFIED', 'UNKNOWN_ERROR', 'NO_TESTS_EXECUTED', 'TEST_ASSERTION_FAILED', 'MODULE_INSTALL_FAILED', 'MODULE_UPGRADE_FAILED'),
         'mode': ('install', 'integration', 'upgrade', 'browser', 'unit'), 'odoo_version': ('13',), 'postgres_version': ('10',),
     }
@@ -74,6 +78,7 @@ def write_reports(directory, result):
     for name in ('odoo.log', 'postgres.log'):
         (path / name).write_text('Unavailable: raw logs withheld to prevent secret disclosure.\n', encoding='utf-8')
     diagnostics = {'classification': safe['result'], 'phase': safe.get('phase'),
+                   'diagnostic': safe.get('diagnostic'),
                    'provisional_evidence': safe.get('provisional_evidence'),
                    'cleanup': safe.get('cleanup'), 'fingerprint': None,
                    'retry_history': None, 'raw_logs': 'withheld'}

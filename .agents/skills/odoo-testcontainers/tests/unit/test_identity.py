@@ -294,6 +294,7 @@ class IdentityTests(unittest.TestCase):
                         self.assertEqual(run_test.main(), 1)
                     result = json.loads(out.getvalue())
                     self.assertEqual(result['result'], 'UNKNOWN_ERROR')
+                    self.assertEqual(result['diagnostic'], 'IMAGE_RESOLUTION_FAILED' if failure == 'resolution' else 'CONTAINER_OPERATION_FAILED')
                     self.assertEqual(result['cleanup'], 'NOT_VERIFIED' if failure in ('missing_image', 'reaper') else 'PASS')
                     client.close.assert_called_once()
                     if failure == 'resolution':
