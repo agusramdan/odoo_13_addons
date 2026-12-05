@@ -1,5 +1,12 @@
 # Verifikasi independen service-test
 
+## Pengujian ulang — 2026-12-05
+
+- Virtualenv dibuat ulang pada `/home/dev/.hermes/cache/scratch/service-test-venv` menggunakan dependensi skill. Python 3.14.10.
+- Unit: `python -m unittest discover -s .agents/skills/odoo-testcontainers/tests/unit -q` menggunakan virtualenv tersebut: exit 0, 87 tes OK, 14.244 detik. Unit/mock bukan bukti integrasi.
+- Doctor menggunakan virtualenv, `--repo /workspace --odoo-version 13 --module tc_service_test`: exit 0, `ok=true`, seluruh checks true. Disk host daemon belum diverifikasi; swap tersisa sekitar 13 MiB.
+- Integrasi dan browser NOT RUN: review APPROVED belum tersedia, kapasitas host daemon belum terbukti, dan provenance image belum diverifikasi. Tetap belum ACCEPT.
+
 Keputusan: **belum ACCEPT**. Integrasi dan browser wajib belum berjalan. Tidak ada waiver owner.
 
 ## Persiapan image — 2026-12-04
