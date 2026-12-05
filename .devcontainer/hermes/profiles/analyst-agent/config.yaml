@@ -1,7 +1,7 @@
 model:
-  provider: litellm
-  model: analyst-litellm
-  temperature: 0.2
+  provider: openaicompatible
+  default: analyst-nine
+  temperature: 0.4
   max_output_tokens: 8192
   max_input_tokens: 250000
 agent:
@@ -96,7 +96,6 @@ skills:
   auto_load:
     - odoo-guidelines
     - odoo-web-guidelines
-  creation_nudge_interval: 15
   creation_nudge_interval: 15
 approvals:
   mode: 'off'

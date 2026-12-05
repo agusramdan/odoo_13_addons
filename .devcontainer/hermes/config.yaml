@@ -1,6 +1,6 @@
 model:
-  provider: litellm
-  default: leader-litellm
+  provider: openaicompatible
+  default: leader-nine
   temperature: 0.2
   max_output_tokens: 8192
   max_input_tokens: 250000
@@ -124,6 +124,8 @@ memory:
 delegation:
   max_iterations: 250
 skills:
+  auto_load:
+    - odoo-sdlc
   creation_nudge_interval: 15
 approvals:
   mode: 'off'
@@ -167,15 +169,26 @@ platform_toolsets:
 custom_providers:
   - name: litellm
     base_url: http://litellm:4000/v1
-    api_key: ${OPENAI_API_KEY}
+    api_key: ${LITELLM_API_KEY}
     model: qwen2.5:7b-64k
-    context_length: 65536
+    context_length: 128000
     models:
       - leader-litellm
       - analyst-litellm
       - developer-litellm
       - reviewer-litellm
       - tester-litellm
+  - name: openaicompatible
+    base_url: ${OPENAI_BASE_URL}
+    api_key: ${OPENAI_API_KEY}
+    model: gpt-6.1-terra
+    context_length: 128000
+    models:
+      - leader-nine
+      - analyst-nine
+      - developer-nine
+      - reviewer-nine
+      - tester-nine
 
 smart_model_routing:
   enabled: false
