@@ -63,36 +63,18 @@ def main():
     if args.keep_on_failure:
         print(json.dumps({'status': 'BLOCKED', 'reason': 'keep-on-failure not supported with Ryuk'}))
         return 2
-    dockerfile = None
-    if args.dockerfile:
-        try:
-            dockerfile = pathlib.Path(args.dockerfile).resolve(strict=True)
-            if not dockerfile.is_file():
-                raise ValueError('Dockerfile is not a file')
-        except (OSError, ValueError):
-            print(json.dumps({'status': 'BLOCKED', 'reason': 'INVALID_DOCKERFILE'}))
-            return 2
-    selenium_dockerfile = None
-    if args.selenium_dockerfile:
-        try:
-            selenium_dockerfile = pathlib.Path(args.selenium_dockerfile).resolve(strict=True)
-            if not selenium_dockerfile.is_file():
-                raise ValueError('Dockerfile is not a file')
-        except (OSError, ValueError):
-            print(json.dumps({'status': 'BLOCKED', 'reason': 'INVALID_SELENIUM_DOCKERFILE'}))
-            return 2
+    dockerfile = pathlib.Path(args.dockerfile).resolve() if args.dockerfile else None
+    selenium_dockerfile = pathlib.Path(args.selenium_dockerfile).resolve() if args.selenium_dockerfile else None
     default_dockerfile = args.mode in ('integration', 'browser') and not (dockerfile or args.browser_image)
     if default_dockerfile:
         dockerfile = pathlib.Path(args.repo).resolve() / '.agents' / 'skills' / 'odoo-testcontainers' / ('Dockerfile.browser' if args.mode == 'browser' and not remote_browser else 'Dockerfile.integration')
-        if not dockerfile.is_file():
-            print(json.dumps({'status': 'BLOCKED', 'reason': 'INVALID_DOCKERFILE'}))
-            return 2
-    doctor_options = {'dockerfile': dockerfile or args.browser_image} if dockerfile or args.browser_image else {}
-    if args.mode == 'unit':
-        doctor_options['unit'] = True
+    doctor_options = {'mode': args.mode, 'odoo_image': args.browser_image,
+                      'selenium_image': args.selenium_image, 'selenium_dockerfile': selenium_dockerfile}
+    if args.dockerfile:
+        doctor_options['dockerfile'] = dockerfile
     validation = doctor(args.repo, args.odoo_version, args.module, args.config, config, **doctor_options)
     if not validation['ok']:
-        print(json.dumps({'status': 'BLOCKED', 'reason': 'DOCTOR_FAILED'}))
+        print(json.dumps({'status': 'BLOCKED', 'reason': 'DOCTOR_FAILED', 'doctor': validation}))
         return 2
     baseline_archive = None
     baseline_git_commit = None
