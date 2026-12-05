@@ -30,6 +30,20 @@ class SelectionTests(unittest.TestCase):
         import subprocess
         result = subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve().parents[2] / 'scripts/run_test.py'), '--help'], capture_output=True, text=True)
         self.assertIn('--test-tags', result.stdout)
+        self.assertIn('--selenium-image', result.stdout)
+        self.assertIn('--selenium-dockerfile', result.stdout)
+
+    def test_selenium_options_require_browser_and_reject_native_tags(self):
+        import subprocess
+        script = str(pathlib.Path(__file__).resolve().parents[2] / 'scripts/run_test.py')
+        base = [sys.executable, script, '--repo', '/tmp', '--module', 'demo']
+        for extra in (['--mode', 'unit', '--selenium-image', 'test:local'],
+                      ['--mode', 'browser', '--selenium-image', 'test:local', '--test-tags', '/demo'],
+                      ['--mode', 'browser', '--selenium-image', 'test:local', '--selenium-dockerfile', '/tmp/Dockerfile']):
+            with self.subTest(options=extra):
+                result = subprocess.run(base + extra, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('error:', result.stderr)
 
     def test_browser_requires_selector_and_enables_http(self):
         with self.assertRaises(ValueError):

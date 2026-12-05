@@ -12,7 +12,7 @@ import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from odoo_testcontainers.scripts.doctor import doctor
-from odoo_testcontainers.lib.archive import dependency_archive, upgrade_archive
+from odoo_testcontainers.lib.archive import dependency_archive, git_dependency_archive, upgrade_archive
 from odoo_testcontainers.lib.guard import database_name
 from odoo_testcontainers.lib.runner import archive_id, bounded_log, cleanup_resources, create_resource, discover, evaluate, image_addon_conflicts, odoo_command, runtime_identity, target_evidence, verify_container_image, verify_daemon
 
@@ -25,19 +25,31 @@ def main():
     parser.add_argument('--config')
     parser.add_argument('--keep-on-failure', action='store_true', default=None)
     parser.add_argument('--module', required=True)
-    parser.add_argument('--mode', required=True, choices=['install', 'integration', 'upgrade', 'browser'])
-    parser.add_argument('--browser-image', help='Locally built Odoo 13 image with Chromium and websocket-client')
-    parser.add_argument('--baseline-dir', help='Directory containing the baseline addon for upgrade')
+    parser.add_argument('--mode', required=True, choices=['install', 'integration', 'upgrade', 'browser', 'unit'])
+    image_source = parser.add_mutually_exclusive_group()
+    image_source.add_argument('--browser-image', '--odoo-image', dest='browser_image', help='Local Odoo 13 image for browser mode; HttpCase requires Chromium and websocket-client')
+    image_source.add_argument('--dockerfile', help='Build the Odoo image from this Dockerfile; its parent is the build context')
+    selenium_source = parser.add_mutually_exclusive_group()
+    selenium_source.add_argument('--selenium-image', help='Local Selenium server image with Python, pytest and selenium')
+    selenium_source.add_argument('--selenium-dockerfile', help='Build the separate Selenium server and pytest image')
+    baseline_source = parser.add_mutually_exclusive_group()
+    baseline_source.add_argument('--baseline-dir', help='Directory containing the baseline addon for upgrade')
+    baseline_source.add_argument('--baseline-git', help='Local Git commit, tag or branch for the upgrade baseline')
     parser.add_argument('--test-tags', help='Odoo native test selector (integration or upgrade)')
     parser.add_argument('--timeout', type=int)
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--trust-addons', action='store_true', help='Trust all loaded code, image and native logs; not safe for hostile addons')
     parser.add_argument('--report-dir', help='Directory for per-session summary and JUnit reports')
     args = parser.parse_args()
-    if args.test_tags is not None and (args.mode == 'install' or not args.test_tags.strip()):
+    if args.test_tags is not None and (args.mode in ('install', 'unit') or not args.test_tags.strip()):
         parser.error('--test-tags requires a nonempty selector and integration or upgrade mode')
-    if args.mode == 'browser' and (not args.test_tags or not args.browser_image):
-        parser.error('browser requires --test-tags and --browser-image')
+    remote_browser = bool(args.selenium_image or args.selenium_dockerfile)
+    if remote_browser and args.mode != 'browser':
+        parser.error('--selenium-image and --selenium-dockerfile require browser mode')
+    if remote_browser and args.test_tags:
+        parser.error('--test-tags applies to HttpCase, not Selenium pytest')
+    if args.mode == 'browser' and not args.test_tags and not remote_browser:
+        parser.error('browser requires --test-tags')
     if args.mode != 'browser' and args.browser_image:
         parser.error('--browser-image requires browser mode')
     try:
@@ -51,21 +63,34 @@ def main():
     if args.keep_on_failure:
         print(json.dumps({'status': 'BLOCKED', 'reason': 'keep-on-failure not supported with Ryuk'}))
         return 2
-    validation = doctor(args.repo, args.odoo_version, args.module, args.config, config)
+    dockerfile = pathlib.Path(args.dockerfile).resolve() if args.dockerfile else None
+    selenium_dockerfile = pathlib.Path(args.selenium_dockerfile).resolve() if args.selenium_dockerfile else None
+    default_dockerfile = args.mode in ('integration', 'browser') and not (dockerfile or args.browser_image)
+    if default_dockerfile:
+        dockerfile = pathlib.Path(args.repo).resolve() / '.agents' / 'skills' / 'odoo-testcontainers' / ('Dockerfile.browser' if args.mode == 'browser' and not remote_browser else 'Dockerfile.integration')
+    doctor_options = {'mode': args.mode, 'odoo_image': args.browser_image,
+                      'selenium_image': args.selenium_image, 'selenium_dockerfile': selenium_dockerfile}
+    if args.dockerfile:
+        doctor_options['dockerfile'] = dockerfile
+    validation = doctor(args.repo, args.odoo_version, args.module, args.config, config, **doctor_options)
     if not validation['ok']:
-        print(json.dumps({'status': 'BLOCKED', 'reason': 'DOCTOR_FAILED'}))
+        print(json.dumps({'status': 'BLOCKED', 'reason': 'DOCTOR_FAILED', 'doctor': validation}))
         return 2
     baseline_archive = None
+    baseline_git_commit = None
     try:
         module = discover(pathlib.Path(args.repo), args.module)
         if args.mode == 'upgrade':
-            if not args.baseline_dir:
-                raise ValueError('baseline directory required')
-            baseline = pathlib.Path(args.baseline_dir).resolve(strict=True)
-            if baseline.name != args.module or discover(baseline.parent, args.module) != baseline:
-                raise ValueError('invalid baseline addon')
-            baseline_archive = dependency_archive(baseline.parent, baseline.name)
-        elif args.baseline_dir:
+            if args.baseline_git:
+                baseline_git_commit, baseline_archive = git_dependency_archive(args.repo, args.baseline_git, args.module)
+            else:
+                if not args.baseline_dir:
+                    raise ValueError('baseline directory or Git revision required')
+                baseline = pathlib.Path(args.baseline_dir).resolve(strict=True)
+                if baseline.name != args.module or discover(baseline.parent, args.module) != baseline:
+                    raise ValueError('invalid baseline addon')
+                baseline_archive = dependency_archive(baseline.parent, baseline.name)
+        elif args.baseline_dir or args.baseline_git:
             raise ValueError('baseline only supported for upgrade')
         target_archive = dependency_archive(args.repo, module.name)
         if baseline_archive is not None:
@@ -76,6 +101,12 @@ def main():
     if module.parent == pathlib.Path('/'):
         print(json.dumps({'status': 'BLOCKED', 'reason': 'host root mount forbidden'}))
         return 2
+    if args.mode == 'unit':
+        from odoo_testcontainers.lib.unit import run_unit
+        return run_unit(args, module, target_archive, dockerfile)
+    if remote_browser:
+        from odoo_testcontainers.lib.selenium import run_selenium
+        return run_selenium(args, module, target_archive, dockerfile, default_dockerfile, selenium_dockerfile)
     run_id = uuid.uuid4().hex
     db = database_name('13', args.module)
     command = odoo_command(db, args.module, args.mode, args.test_tags)
@@ -96,6 +127,8 @@ def main():
     password = secrets.token_hex(24)
     network_candidate = network = pg = app = None
     result, cleanup, test_count = 'UNKNOWN_ERROR', 'PASS', None
+    diagnostic = None
+    stage = 'NETWORK_SETUP_FAILED'
     phase, evidence, origin_conflicts = 'provisioning', None, None
     uncertain = []
     identity = {}
@@ -111,9 +144,19 @@ def main():
         client = network_candidate._docker.client
         daemon_id = client.info().get('ID')
         verify_daemon(client, daemon_id)
-        identity = runtime_identity(client, args.browser_image if args.mode == 'browser' else 'odoo:13.0', target_archive)
+        image_reference = args.browser_image if args.mode == 'browser' else 'odoo:13.0'
+        if dockerfile:
+            stage = 'IMAGE_BUILD_FAILED'
+            context = pathlib.Path(args.repo).resolve() if default_dockerfile else dockerfile.parent
+            dockerfile_name = str(dockerfile.relative_to(context))
+            built_image, _ = client.images.build(path=str(context), dockerfile=dockerfile_name, rm=True)
+            image_reference = built_image.id
+        stage = 'IMAGE_RESOLUTION_FAILED'
+        identity = runtime_identity(client, image_reference, target_archive)
+        stage = 'NETWORK_SETUP_FAILED'
         network = create_resource(uncertain, network_candidate.create)
         uncertain.clear()
+        stage = 'CONTAINER_OPERATION_FAILED'
         pg = DockerContainer(identity['postgres_image_id'], labels=labels, mem_limit='1g', nano_cpus=1000000000).with_env('POSTGRES_USER', 'odoo').with_env('POSTGRES_PASSWORD', password).with_network(network).with_network_aliases('db')
         verify_daemon(pg.get_docker_client().client, daemon_id)
         create_resource(uncertain, Reaper.get_instance)
@@ -123,6 +166,7 @@ def main():
         uncertain.clear()
         verify_container_image(pg.get_wrapped_container(), identity['postgres_image_id'])
         pg.get_wrapped_container().start()
+        stage = 'DATABASE_READINESS_FAILED'
         deadline = time.monotonic() + min(args.timeout, 120)
         while time.monotonic() < deadline:
             if pg.get_wrapped_container().exec_run(['pg_isready', '-U', 'odoo']).exit_code == 0:
@@ -132,6 +176,7 @@ def main():
             raise TimeoutError('database readiness')
         if args.mode == 'upgrade':
             phase = 'baseline'
+            stage = 'BASELINE_SETUP_FAILED'
             initial = odoo_command(db, args.module, 'install')
             image = identity['odoo_image_id']
             app = DockerContainer(image, labels=labels, mem_limit='2g', nano_cpus=2000000000).with_network(network)
@@ -157,6 +202,7 @@ def main():
             app.stop()
             app = None
         phase = 'target'
+        stage = 'CONTAINER_OPERATION_FAILED'
         archive = target_archive
         image = identity['odoo_image_id']
         app = DockerContainer(image, labels=labels, mem_limit='2g', nano_cpus=2000000000).with_env('PASSWORD', password).with_network(network).with_command(command)
@@ -173,6 +219,7 @@ def main():
             raise RuntimeError('source upload failed')
         wrapped.start()
         exit_code = wrapped.wait(timeout=args.timeout)['StatusCode']
+        stage = 'RESULT_EVALUATION_FAILED'
         log = bounded_log(wrapped)
         # Identifiers are validated by discover and database_name; no shell is used.
         query = "SELECT state FROM ir_module_module WHERE name = '%s'" % args.module
@@ -199,6 +246,8 @@ def main():
             elif not current.__suppress_context__ and current.__context__ is not None:
                 pending.append(current.__context__)
         result = 'ADDON_ORIGIN_CONFLICT' if origin_conflicts else ('TIMEOUT' if timed_out or time.monotonic() - start >= args.timeout else 'UNKNOWN_ERROR')
+        if not origin_conflicts:
+            diagnostic = stage
     finally:
         signal.alarm(0)
         # Ignore repeated termination signals while best-effort cleanup runs.
@@ -208,9 +257,12 @@ def main():
         for sig, handler in previous.items():
             signal.signal(sig, handler)
     summary = {'run_id': run_id, 'database': db, 'result': result, 'cleanup': cleanup, 'phase': phase, 'provisional_evidence': evidence, 'native_test_count': test_count, 'trusted_addons': args.trust_addons, 'duration_seconds': round(time.monotonic() - start, 2), 'module': args.module, 'mode': args.mode, 'odoo_version': args.odoo_version, 'postgres_version': args.postgres_version}
+    summary['diagnostic'] = diagnostic
     summary.update(identity)
     if baseline_archive is not None:
         summary['baseline_archive_id'] = archive_id(baseline_archive)
+    if baseline_git_commit is not None:
+        summary['baseline_git_commit'] = baseline_git_commit
     summary['origin_conflicts'] = origin_conflicts
     if args.report_dir:
         try:

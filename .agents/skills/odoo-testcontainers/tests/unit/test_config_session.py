@@ -36,13 +36,25 @@ class ConfigSessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as outside:
             root = pathlib.Path(repo)
             overrides = {'odoo_version': '13'}
-            self.assertEqual(load_config(repo, overrides=overrides)['report_dir'], str(root / '.test-results'))
-            for path in ('../escape', '/tmp/escape', '.', '.test-results/../escape'):
+            self.assertEqual(load_config(repo, overrides=overrides)['report_dir'], str(root / '.runtime/test-results'))
+            for path in ('.runtime/test-results/run', '.test-results', '.test-results/legacy'):
+                self.assertEqual(load_config(repo, overrides={**overrides, 'report_dir': path})['report_dir'],
+                                 str(root / path))
+            for path in ('../escape', '/tmp/escape', '.', '.test-results/../escape',
+                         '.runtime/test-results/../../escape'):
                 with self.subTest(path=path), self.assertRaises(ValueError):
                     load_config(repo, overrides={**overrides, 'report_dir': path})
-            (root / '.test-results').symlink_to(outside, target_is_directory=True)
+            (root / '.runtime').symlink_to(outside, target_is_directory=True)
             with self.assertRaises(ValueError):
                 load_config(repo, overrides=overrides)
+            (root / '.runtime').unlink()
+            (root / '.runtime').mkdir()
+            (root / '.runtime/test-results').symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                load_config(repo, overrides=overrides)
+            (root / '.test-results').symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                load_config(repo, overrides={**overrides, 'report_dir': '.test-results'})
 
     def test_manual_cleanup_only_requires_session_and_fails_closed(self):
         import contextlib

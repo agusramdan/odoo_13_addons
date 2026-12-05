@@ -94,7 +94,7 @@ class IdentityTests(unittest.TestCase):
                         created.append(('create', image, kw))
                         return Wrapped()
                     return SimpleNamespace(client=SimpleNamespace(containers=SimpleNamespace(create=create)))
-            client = SimpleNamespace(images=SimpleNamespace(get=lambda ref: SimpleNamespace(id=pg_id if ref == 'postgres:10' else app_id)), close=lambda: None)
+            client = SimpleNamespace(images=SimpleNamespace(get=lambda ref: SimpleNamespace(id=pg_id if ref == 'postgres:10' else app_id), build=lambda **kw: (SimpleNamespace(id=app_id), [])), close=lambda: None)
             class Network:
                 def __init__(self, **kw):
                     self.name = 'network'
@@ -113,7 +113,7 @@ class IdentityTests(unittest.TestCase):
             Wrapped.attrs = {'Image': app_id}
             config = {'odoo_version': '13', 'postgres_version': '10', 'timeout': 30, 'report_dir': None, 'keep_on_failure': False}
             argv = ['run_test', '--repo', '/workspace', '--module', 'demo', '--mode', 'integration']
-            with patch.object(sys, 'argv', argv), patch('odoo_testcontainers.lib.config.load_config', return_value=config), patch.object(run_test, 'doctor', return_value={'ok': True}), patch.object(run_test, 'discover', return_value=pathlib.Path('/workspace/demo')), patch.object(run_test, 'dependency_archive', return_value=archive), patch.object(docker, 'from_env', return_value=client), patch.object(tc, 'DockerContainer', Container), patch.object(tc.Reaper, 'get_instance'), patch.object(tn, 'Network', Network), patch.object(run_test, 'image_addon_conflicts', return_value=[]), patch.object(run_test, 'bounded_log', return_value=''), contextlib.redirect_stdout(io.StringIO()) as out:
+            with patch.object(pathlib.Path, 'is_file', return_value=True), patch.object(sys, 'argv', argv), patch('odoo_testcontainers.lib.config.load_config', return_value=config), patch.object(run_test, 'doctor', return_value={'ok': True}), patch.object(run_test, 'discover', return_value=pathlib.Path('/workspace/demo')), patch.object(run_test, 'dependency_archive', return_value=archive), patch.object(docker, 'from_env', return_value=client), patch.object(tc, 'DockerContainer', Container), patch.object(tc.Reaper, 'get_instance'), patch.object(tn, 'Network', Network), patch.object(run_test, 'image_addon_conflicts', return_value=[]), patch.object(run_test, 'bounded_log', return_value=''), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(run_test.main(), 1)
                 successful_output = out.getvalue()
                 from requests.exceptions import ReadTimeout
@@ -158,6 +158,34 @@ class IdentityTests(unittest.TestCase):
             import tempfile
             import hashlib
             with tempfile.TemporaryDirectory() as directory:
+                dockerfile = pathlib.Path(directory) / 'Dockerfile.test'
+                dockerfile.write_text('FROM odoo:13.0\n')
+                build_calls = []
+                def build(**kwargs):
+                    build_calls.append(kwargs)
+                    return SimpleNamespace(id=app_id), []
+                client.images.build = build
+                argv = ['run_test', '--repo', '/workspace', '--module', 'demo', '--mode', 'integration', '--dockerfile', str(dockerfile)]
+                Wrapped.upload_ok = True
+                with patch.object(pathlib.Path, 'is_file', return_value=True), patch.object(sys, 'argv', argv), patch('odoo_testcontainers.lib.config.load_config', return_value=config), patch.object(run_test, 'doctor', return_value={'ok': True}) as doctor, patch.object(run_test, 'discover', return_value=pathlib.Path('/workspace/demo')), patch.object(run_test, 'dependency_archive', return_value=archive), patch.object(tc, 'DockerContainer', Container), patch.object(tc.Reaper, 'get_instance'), patch.object(tn, 'Network', Network), patch.object(run_test, 'image_addon_conflicts', return_value=[]), patch.object(run_test, 'bounded_log', return_value=''), contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(run_test.main(), 1)
+                self.assertEqual(build_calls, [{'path': directory, 'dockerfile': 'Dockerfile.test', 'rm': True}])
+                self.assertEqual(doctor.call_args.kwargs['dockerfile'], dockerfile)
+                self.assertEqual(json.loads(output.getvalue())['odoo_image_id'], app_id)
+
+            for mode in ('integration', 'browser'):
+                with self.subTest(default_mode=mode):
+                    build_calls = []
+                    client.images.build = lambda **kwargs: (build_calls.append(kwargs) or SimpleNamespace(id=app_id), [])
+                    argv = ['run_test', '--repo', '/workspace', '--module', 'demo', '--mode', mode]
+                    if mode == 'browser':
+                        argv += ['--test-tags', '/demo']
+                    with patch.object(pathlib.Path, 'is_file', return_value=True), patch.object(sys, 'argv', argv), patch('odoo_testcontainers.lib.config.load_config', return_value=config), patch.object(run_test, 'doctor', return_value={'ok': True}), patch.object(run_test, 'discover', return_value=pathlib.Path('/workspace/demo')), patch.object(run_test, 'dependency_archive', return_value=archive), patch.object(tc, 'DockerContainer', Container), patch.object(tc.Reaper, 'get_instance'), patch.object(tn, 'Network', Network), patch.object(run_test, 'image_addon_conflicts', return_value=[]), patch.object(run_test, 'bounded_log', return_value=''), contextlib.redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(run_test.main(), 1)
+                    self.assertEqual(build_calls, [{'path': '/workspace', 'dockerfile': '.agents/skills/odoo-testcontainers/Dockerfile.' + mode, 'rm': True}])
+                    self.assertEqual(json.loads(output.getvalue())['odoo_image_id'], app_id)
+
+            with tempfile.TemporaryDirectory() as directory:
                 baseline = pathlib.Path(directory) / 'demo'
                 baseline.mkdir()
                 baseline_bytes, combined = b'baseline bytes', b'combined bytes'
@@ -173,7 +201,7 @@ class IdentityTests(unittest.TestCase):
                         return baseline_bytes if pathlib.Path(repo) == baseline.parent else archive
                     references = []
                     client.images.get = lambda ref: (references.append(ref) or SimpleNamespace(id=pg_id if ref == 'postgres:10' else app_id))
-                    with patch.object(sys, 'argv', argv), patch('odoo_testcontainers.lib.config.load_config', return_value=config), patch.object(run_test, 'doctor', return_value={'ok': True}), patch.object(run_test, 'discover', side_effect=discover), patch.object(run_test, 'dependency_archive', side_effect=make_archive), patch.object(run_test, 'upgrade_archive', return_value=combined), patch.object(run_test, 'evaluate', return_value='PASS'), patch.object(tc, 'DockerContainer', Container), patch.object(tc.Reaper, 'get_instance'), patch.object(tn, 'Network', Network), patch.object(run_test, 'image_addon_conflicts', return_value=[]), patch.object(run_test, 'bounded_log', return_value=''), contextlib.redirect_stdout(io.StringIO()) as out:
+                    with patch.object(pathlib.Path, 'is_file', return_value=True), patch.object(sys, 'argv', argv), patch('odoo_testcontainers.lib.config.load_config', return_value=config), patch.object(run_test, 'doctor', return_value={'ok': True}), patch.object(run_test, 'discover', side_effect=discover), patch.object(run_test, 'dependency_archive', side_effect=make_archive), patch.object(run_test, 'upgrade_archive', return_value=combined), patch.object(run_test, 'evaluate', return_value='PASS'), patch.object(tc, 'DockerContainer', Container), patch.object(tc.Reaper, 'get_instance'), patch.object(tn, 'Network', Network), patch.object(run_test, 'image_addon_conflicts', return_value=[]), patch.object(run_test, 'bounded_log', return_value=''), contextlib.redirect_stdout(io.StringIO()) as out:
                         self.assertEqual(run_test.main(), 1)
                     result = json.loads(out.getvalue())
                     self.assertEqual(references, ['postgres:10', 'browser:local' if mode == 'browser' else 'odoo:13.0'])
@@ -234,6 +262,7 @@ class IdentityTests(unittest.TestCase):
                 with self.subTest(failure=failure):
                     client = Mock()
                     client.info.return_value = {'ID': 'daemon-a'}
+                    client.images.build.return_value = (SimpleNamespace(id=app_id), [])
                     client.images.get.side_effect = (RuntimeError('resolution failed') if failure == 'resolution' else lambda ref: SimpleNamespace(id=pg_id if ref == 'postgres:10' else app_id))
                     network = Mock()
                     network._docker = SimpleNamespace(client=client)
@@ -261,10 +290,11 @@ class IdentityTests(unittest.TestCase):
                     app.with_command.return_value = app
                     app.get_docker_client.return_value.client.info.return_value = {'ID': 'daemon-b'}
                     argv = ['run_test', '--repo', '/workspace', '--module', 'demo', '--mode', 'integration']
-                    with patch.object(sys, 'argv', argv), patch('odoo_testcontainers.lib.config.load_config', return_value=config), patch.object(run_test, 'doctor', return_value={'ok': True}), patch.object(run_test, 'discover', return_value=pathlib.Path('/workspace/demo')), patch.object(run_test, 'dependency_archive', return_value=b'archive'), patch.object(tc, 'DockerContainer', side_effect=[pg, app]) as containers, patch.object(tc.Reaper, 'get_instance', side_effect=RuntimeError('reaper failed') if failure == 'reaper' else None), patch.object(tn, 'Network', return_value=network), contextlib.redirect_stdout(io.StringIO()) as out:
+                    with patch.object(pathlib.Path, 'is_file', return_value=True), patch.object(sys, 'argv', argv), patch('odoo_testcontainers.lib.config.load_config', return_value=config), patch.object(run_test, 'doctor', return_value={'ok': True}), patch.object(run_test, 'discover', return_value=pathlib.Path('/workspace/demo')), patch.object(run_test, 'dependency_archive', return_value=b'archive'), patch.object(tc, 'DockerContainer', side_effect=[pg, app]) as containers, patch.object(tc.Reaper, 'get_instance', side_effect=RuntimeError('reaper failed') if failure == 'reaper' else None), patch.object(tn, 'Network', return_value=network), contextlib.redirect_stdout(io.StringIO()) as out:
                         self.assertEqual(run_test.main(), 1)
                     result = json.loads(out.getvalue())
                     self.assertEqual(result['result'], 'UNKNOWN_ERROR')
+                    self.assertEqual(result['diagnostic'], 'IMAGE_RESOLUTION_FAILED' if failure == 'resolution' else 'CONTAINER_OPERATION_FAILED')
                     self.assertEqual(result['cleanup'], 'NOT_VERIFIED' if failure in ('missing_image', 'reaper') else 'PASS')
                     client.close.assert_called_once()
                     if failure == 'resolution':
