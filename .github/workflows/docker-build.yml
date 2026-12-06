@@ -3,7 +3,8 @@ name: Build and Push Docker Image
 on:
   push:
     branches:
-      - main  # Sesuaikan jika branch utama Anda bernama 'master'
+      - main
+      - github-build
 
 jobs:
   build-and-push:
@@ -12,15 +13,15 @@ jobs:
     steps:
       # 1. Checkout kode dari repository
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       # 2. Setup Docker Buildx (mendukung build multi-arsitektur dan cache yang lebih baik)
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # 3. Login ke Docker Hub
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -31,7 +32,7 @@ jobs:
 
       # 4. Build dan push image ke Docker Hub
       - name: Build and push Docker image odoo-13-addons
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
@@ -41,7 +42,7 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-addons:${{ env.DATE_TAG }}
 
       - name: Build and push Docker image cron-monitor
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: cron-watchdog/.
           file: cron-watchdog/Dockerfile
@@ -51,7 +52,7 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/cron-watchdog:${{ env.DATE_TAG }}
 
       - name: Build and push Docker image odoo-13-dev
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .devcontainer/.
           file: .devcontainer/Dockerfile.odoo
@@ -61,7 +62,7 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-dev:${{ env.DATE_TAG }}
 
       - name: Build and push Docker hermes image odoo-13-dev
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .devcontainer/.
           file: .devcontainer/Dockerfile.hermes
@@ -71,7 +72,7 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/hermes-dev:${{ env.DATE_TAG }}
 
       - name: Build and push Docker image odoo-13-unittest
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.unittest
@@ -81,7 +82,7 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-unittest:${{ env.DATE_TAG }}
 
       - name: Build and push Docker image odoo-13-integration
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.integration
@@ -91,7 +92,7 @@ jobs:
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-integration:${{ env.DATE_TAG }}
 
       - name: Build and push Docker image odoo-13-browser
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.browser
