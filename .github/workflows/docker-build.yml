@@ -73,8 +73,8 @@ jobs:
       - name: Build and push Docker image odoo-13-unittest
         uses: docker/build-push-action@v5
         with:
-          context: .agents/skills/odoo-testcontainers/tests/.
-          file: .agents/skills/odoo-testcontainers/tests/Dockerfile.unittest
+          context: .
+          file: Dockerfile.unittest
           push: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-unittest:latest
@@ -83,8 +83,8 @@ jobs:
       - name: Build and push Docker image odoo-13-integration
         uses: docker/build-push-action@v5
         with:
-          context: .agents/skills/odoo-testcontainers/tests/.
-          file: .agents/skills/odoo-testcontainers/tests/Dockerfile.integration
+          context: .
+          file: Dockerfile.integration
           push: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-integration:latest
@@ -93,8 +93,8 @@ jobs:
       - name: Build and push Docker image odoo-13-browser
         uses: docker/build-push-action@v5
         with:
-          context: .agents/skills/odoo-testcontainers/tests/.
-          file: .agents/skills/odoo-testcontainers/tests/Dockerfile.browser
+          context: .
+          file: Dockerfile.browser
           push: true
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/odoo-13-browser:latest
