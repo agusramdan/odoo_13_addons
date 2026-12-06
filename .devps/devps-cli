@@ -1,0 +1,1169 @@
+#!/usr/bin/env python3
+import argparse
+import getpass
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import warnings
+
+
+BLOCKED = 2
+
+_setup_spec = importlib.util.spec_from_file_location('devps_setup', Path(__file__).parent / 'src' / 'setup.py')
+setup_support = importlib.util.module_from_spec(_setup_spec)
+_setup_spec.loader.exec_module(setup_support)
+
+
+def valid_local_path(path):
+    return (isinstance(path, str) and os.path.isabs(path) and os.path.normpath(path) == path
+            and not any(ord(char) < 32 or ord(char) == 127 for char in path))
+
+
+def read_os_release():
+    try:
+        values = {}
+        with open('/etc/os-release', encoding='utf-8') as stream:
+            for line in stream:
+                key, sep, value = line.strip().partition('=')
+                if sep and key in ('ID', 'VERSION_ID'):
+                    values[key] = value.strip('"\'')
+        return values.get('ID'), values.get('VERSION_ID')
+    except (OSError, UnicodeError):
+        return None, None
+
+
+def run_check(command):
+    try:
+        return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=10, check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def doctor():
+    system, version = read_os_release()
+    return {
+        'supported_os': system == 'ubuntu' and version in ('22.04', '24.04'),
+        'docker': run_check(['docker', '--version']),
+        'compose': run_check(['docker', 'compose', 'version']),
+        'daemon': run_check(['docker', 'info']),
+    }
+
+
+def load_config(path):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('duplicate configuration key')
+            result[key] = value
+        return result
+
+    try:
+        with open(path, encoding='utf-8') as stream:
+            config = json.load(stream, object_pairs_hook=unique_object)
+    except (OSError, ValueError):
+        raise ValueError('configuration unavailable or invalid')
+    if not isinstance(config, dict) or set(config) != {'version', 'workspaces'}:
+        raise ValueError('configuration must contain only version and workspaces')
+    if type(config['version']) is not int or config['version'] != 1 or not isinstance(config['workspaces'], dict):
+        raise ValueError('unsupported configuration version or invalid workspaces')
+    paths, databases = set(), set()
+    for name, workspace in config['workspaces'].items():
+        if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,47}', name):
+            raise ValueError('invalid workspace name')
+        if not isinstance(workspace, dict) or set(workspace) != {'path', 'database'}:
+            raise ValueError('invalid workspace configuration')
+        path, database = workspace['path'], workspace['database']
+        if not valid_local_path(path):
+            raise ValueError('workspace path must be absolute and normalized')
+        if not isinstance(database, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,62}', database):
+            raise ValueError('invalid database name')
+        if any(os.path.commonpath((path, existing)) in (path, existing) for existing in paths) or database in databases:
+            raise ValueError('workspace paths and database names must be unique')
+        paths.add(path)
+        databases.add(database)
+    return config
+
+
+def load_service_expectations(path):
+    """Read a bounded non-secret metadata document without following symlinks."""
+    def unique(pairs):
+        data = {}
+        for key, value in pairs:
+            if key in data:
+                raise ValueError('duplicate service expectation field')
+            data[key] = value
+        return data
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+                raise ValueError('service expectations unavailable or too large')
+            contents = stream.read(65537)
+        if len(contents) > 65536:
+            raise ValueError('service expectations unavailable or too large')
+        return json.loads(contents, object_pairs_hook=unique)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise ValueError('service expectations unavailable or invalid') from None
+
+
+def load_expected_target(name, target, registration, adapter, state_dir, evidence_file, use_template, secret_key):
+    if bool(evidence_file) == bool(use_template):
+        raise ValueError('choose one evidence file or the saved workspace template')
+    if evidence_file:
+        return load_service_expectations(evidence_file)
+    if not isinstance(secret_key, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', secret_key):
+        raise ValueError('saved template requires the workspace secret key')
+    from src.workspace_template import read_template
+    from src.service_evidence import DockerServiceAdapter
+    from src.template_evidence import build_expectations
+    secret_path = os.path.join(state_dir, 'secrets', name, secret_key)
+    directory = open_state_dir(state_dir)
+    try:
+        template = read_template(directory, 'workspace-' + name + '.compose.json', name,
+                                 target['path'], target['database'], secret_path)
+    finally:
+        os.close(directory)
+    return build_expectations(name, target, registration, template, adapter, DockerServiceAdapter(adapter))
+
+
+def check_secret(path):
+    # Walk from root using directory descriptors so symlinks are never followed.
+    if not hasattr(os, 'O_NOFOLLOW') or not hasattr(os, 'O_DIRECTORY'):
+        raise ValueError('secure path inspection is unavailable')
+    if not valid_local_path(path) or path == '/':
+        raise ValueError('secret path must be absolute and normalized')
+    parts = path.split('/')[1:]
+    dir_fd = None
+    try:
+        dir_fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for part in parts[:-1]:
+            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+            os.close(dir_fd)
+            dir_fd = next_fd
+            info = os.fstat(dir_fd)
+            if info.st_uid not in (0, os.getuid()):
+                raise ValueError('secret directory has an untrusted owner')
+            # Root-owned sticky directories such as /tmp prevent replacement by
+            # other users; subsequent directories are still checked separately.
+            sticky_root = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+            if info.st_mode & 0o022 and not sticky_root:
+                raise ValueError('secret directory is writable by others')
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1):
+                raise ValueError('secret file must be private, owned by the user and have one link')
+        finally:
+            os.close(fd)
+    except OSError:
+        raise ValueError('secret file unavailable or unsafe')
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+
+
+def open_state_dir(path, require_private=True):
+    if not hasattr(os, 'O_NOFOLLOW') or not hasattr(os, 'O_DIRECTORY'):
+        raise ValueError('secure state directory inspection is unavailable')
+    if not valid_local_path(path):
+        raise ValueError('state directory must be absolute and normalized')
+    fd = None
+    try:
+        fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for part in filter(None, path.split('/')):
+            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+            info = os.fstat(fd)
+            if info.st_uid not in (0, os.getuid()):
+                raise ValueError('state directory has an untrusted owner')
+            if info.st_mode & 0o022 and not (info.st_uid == 0 and info.st_mode & stat.S_ISVTX):
+                raise ValueError('state directory is writable by others')
+        info = os.fstat(fd)
+        if require_private and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError('state directory must be private and owned by the user')
+        result, fd = fd, None
+        return result
+    except OSError:
+        raise ValueError('state directory unavailable or unsafe')
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def prepare_state_dir(path):
+    if not valid_local_path(path) or path == '/':
+        raise ValueError('state directory must be absolute and normalized')
+    parent, name = os.path.split(path)
+    directory = open_state_dir(parent, require_private=False)
+    try:
+        if os.fstat(directory).st_uid != os.getuid():
+            raise ValueError('state directory parent must be owned by the user')
+        try:
+            os.mkdir(name, 0o700, dir_fd=directory)
+        except FileExistsError:
+            pass
+        # Verify an existing or newly created directory without following links.
+        checked = open_state_dir(path)
+        os.close(checked)
+    except OSError:
+        raise ValueError('cannot prepare state directory')
+    finally:
+        os.close(directory)
+
+
+def selection_filename(config_path):
+    identity = os.path.realpath(config_path).encode('utf-8')
+    return 'selection-' + hashlib.sha256(identity).hexdigest() + '.json'
+
+
+def target_digest(name, target):
+    data = json.dumps([name, target], sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(data).hexdigest()
+
+
+def select_workspace(state_dir, config_path, name, target):
+    directory = open_state_dir(state_dir)
+    tmp_name = '.selection-' + secrets.token_hex(16)
+    try:
+        fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                json.dump({'name': name, 'target_digest': target_digest(name, target)}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp_name, selection_filename(config_path), src_dir_fd=directory, dst_dir_fd=directory)
+        except BaseException:
+            try:
+                os.unlink(tmp_name, dir_fd=directory)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        raise ValueError('cannot save workspace selection')
+    finally:
+        os.close(directory)
+
+
+def selected_workspace(state_dir, config_path, workspaces):
+    if not os.path.lexists(state_dir):
+        return None
+    directory = open_state_dir(state_dir)
+    try:
+        try:
+            fd = os.open(selection_filename(config_path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        except FileNotFoundError:
+            return None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 4096:
+                raise ValueError('workspace selection file is unsafe')
+            with os.fdopen(fd, 'r', encoding='utf-8') as stream:
+                fd = None
+                saved = json.load(stream)
+        finally:
+            if fd is not None:
+                os.close(fd)
+        if (not isinstance(saved, dict) or set(saved) != {'name', 'target_digest'}
+                or not isinstance(saved['name'], str) or saved['name'] not in workspaces
+                or saved['target_digest'] != target_digest(saved['name'], workspaces[saved['name']])):
+            raise ValueError('workspace selection is stale or invalid; select again')
+        return saved['name']
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise ValueError('workspace selection unavailable or unsafe')
+    finally:
+        os.close(directory)
+
+
+def reject_git_entry(directory):
+    try:
+        os.stat('.git', dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise ValueError('cannot verify secret directory')
+    raise ValueError('secret directory must be outside Git worktrees')
+
+
+def ensure_sensitive_state_outside_git(state_dir):
+    if not valid_local_path(state_dir):
+        raise ValueError('state directory must be absolute and normalized')
+    current = Path(state_dir)
+    if any(os.path.lexists(ancestor / '.git') for ancestor in (current, *current.parents)):
+        raise ValueError('sensitive backup staging must be outside Git worktrees')
+    directory = open_state_dir(state_dir)
+    try:
+        reject_git_entry(directory)
+    finally:
+        os.close(directory)
+
+
+def create_workspace_secret(state_dir, workspace, key, value):
+    if (not isinstance(workspace, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,47}', workspace)
+            or not isinstance(key, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', key)):
+        raise ValueError('invalid workspace or secret name')
+    if not isinstance(value, str) or not value or len(value.encode('utf-8')) > 65536:
+        raise ValueError('secret must be nonempty and at most 65536 bytes')
+    directory = open_state_dir(state_dir)
+    try:
+        # Secrets must not live in a Git working tree, including a worktree
+        # with a .git file. State path symlinks are rejected by open_state_dir.
+        current = Path(state_dir)
+        for ancestor in (current, *current.parents):
+            if os.path.lexists(ancestor / '.git'):
+                raise ValueError('secret directory must be outside Git worktrees')
+        for part in ('secrets', workspace):
+            try:
+                os.mkdir(part, 0o700, dir_fd=directory)
+            except FileExistsError:
+                pass
+            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = next_fd
+            info = os.fstat(directory)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError('secret directory must be private and owned by the user')
+            reject_git_entry(directory)
+        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                stream.write(value)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except BaseException:
+            try:
+                os.unlink(key, dir_fd=directory)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        raise ValueError('secret could not be created; it may already exist or the path is unsafe')
+    finally:
+        os.close(directory)
+
+
+def workspace_secret_status(state_dir, workspace, key):
+    if (not isinstance(workspace, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,47}', workspace)
+            or not isinstance(key, str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', key)):
+        raise ValueError('invalid workspace or secret name')
+    directory = open_state_dir(state_dir)
+    try:
+        current = Path(state_dir)
+        if any(os.path.lexists(ancestor / '.git') for ancestor in (current, *current.parents)):
+            raise ValueError('secret directory must be outside Git worktrees')
+        for part in ('secrets', workspace):
+            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = next_fd
+            info = os.fstat(directory)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError('secret directory must be private and owned by the user')
+            reject_git_entry(directory)
+        fd = os.open(key, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1 or not 0 < info.st_size <= 65536):
+                raise ValueError('secret file unavailable or unsafe')
+        finally:
+            os.close(fd)
+    except OSError:
+        raise ValueError('secret file unavailable or unsafe')
+    finally:
+        os.close(directory)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Development workspace management for Odoo 13')
+    parser.add_argument('--config', default=str(Path(__file__).parent / 'config.json'))
+    parser.add_argument('--state-dir', default=str(Path.home() / '.config' / 'devps'))
+    sub = parser.add_subparsers(dest='command', required=True)
+    config = sub.add_parser('config')
+    config.add_argument('action', choices=['check'])
+    secret = sub.add_parser('secret')
+    secret.add_argument('action', choices=['check', 'create', 'status'])
+    secret.add_argument('path', nargs='?')
+    secret.add_argument('--workspace')
+    secret.add_argument('--key')
+    secret.add_argument('--format', choices=['value', 'postgres-env'], default='value',
+                        help='Store a single value or a private Compose database env file')
+    setup = sub.add_parser('setup')
+    setup_mode = setup.add_mutually_exclusive_group()
+    setup_mode.add_argument('--preview', action='store_true', help='Show preliminary checks without changing the host')
+    setup_mode.add_argument('--init-state', action='store_true', help='Prepare the private state directory only')
+    setup_mode.add_argument('--apply-network', metavar='NAME', help='Create one explicitly authorized network')
+    setup.add_argument('--daemon-socket', help='Explicit trusted Docker Unix socket URL')
+    setup.add_argument('--daemon-id', help='Expected Docker daemon ID')
+    setup.add_argument('--trust-daemon', action='store_true', help='Declare that the selected daemon is trusted')
+    setup.add_argument('--confirm-network', help='Repeat the network name to authorize creation')
+    setup.add_argument('--network', help='Check this network name for conflicts during preview')
+    setup.add_argument('--proxy', action='store_true', help='Include reverse proxy in setup preview')
+    setup.add_argument('--ai', action='store_true', help='Include AI gateway in setup preview')
+    init = sub.add_parser('init', help='Register an existing workspace target')
+    init.add_argument('--workspace', help='Configured workspace to register')
+    init.add_argument('--daemon-socket', help='Explicit trusted Docker Unix socket URL')
+    init.add_argument('--daemon-id', help='Expected Docker daemon ID')
+    init.add_argument('--container-id', action='append', help='Full container ID; repeat for each service')
+    init.add_argument('--trust-daemon', action='store_true', help='Declare that the selected daemon is trusted')
+    init.add_argument('--confirm-workspace', help='Repeat the workspace name to confirm registration')
+    init.add_argument('--template', action='store_true', help='Create a local Compose template without starting services')
+    init.add_argument('--create', action='store_true', help='Create new workspace resources from the saved template')
+    init.add_argument('--start', action='store_true', help='Start newly created workspace services after registration')
+    init.add_argument('--trust-code', action='store_true', help='Trust the workspace code and images')
+    init.add_argument('--odoo-image', help='Trusted digest-pinned Odoo 13 image')
+    init.add_argument('--postgres-image', help='Trusted digest-pinned PostgreSQL 10 image')
+    init.add_argument('--secret-key', help='Workspace secret created using --format postgres-env')
+    sub.add_parser('doctor')
+    workspace = sub.add_parser('workspace')
+    workspace.add_argument('action', choices=['list', 'status', 'select', 'start', 'stop', 'remove'])
+    workspace.add_argument('--workspace', help='Explicit workspace name for status')
+    workspace.add_argument('--daemon-socket', help='Explicit trusted Docker Unix socket URL for status')
+    workspace.add_argument('--evidence-file', help='Non-secret expected service metadata for status')
+    workspace.add_argument('--use-template', action='store_true', help='Derive expected service metadata from saved template')
+    workspace.add_argument('--secret-key', help='Workspace database credential key for saved template')
+    workspace.add_argument('--trust-daemon', action='store_true', help='Trust selected daemon, images and services')
+    workspace.add_argument('--confirm-workspace', help='Repeat workspace name to authorize start/stop')
+    workspace.add_argument('--check-readiness', action='store_true', help='Inspect database and Odoo TCP availability')
+    odoo = sub.add_parser('odoo')
+    odoo.add_argument('action', choices=['start', 'stop', 'init', 'install', 'update', 'test', 'debug', 'debug-forward', 'shell', 'restore'])
+    odoo.add_argument('--workspace', help='Explicit configured workspace')
+    odoo.add_argument('--daemon-socket', help='Explicit trusted Docker Unix socket URL')
+    odoo.add_argument('--daemon-id', help='Expected Docker daemon ID for isolated tests')
+    odoo.add_argument('--debug-port', type=int, choices=[5678, 8069, 8070], help='Container loopback port for Odoo or debug forwarding')
+    odoo.add_argument('--local-port', type=int, help='Local loopback port for debug forwarding')
+    odoo.add_argument('--evidence-file', help='Non-secret expected service metadata')
+    odoo.add_argument('--use-template', action='store_true', help='Derive expected service metadata from saved template')
+    odoo.add_argument('--trust-daemon', action='store_true', help='Trust selected daemon, images and services')
+    odoo.add_argument('--confirm-workspace', help='Repeat workspace name to authorize a service operation')
+    odoo.add_argument('--confirm-database', help='Repeat the new database name to authorize initialization')
+    odoo.add_argument('--trust-code', action='store_true', help='Trust selected addon code and dependencies')
+    odoo.add_argument('--secret-key', help='Workspace database credential key')
+    odoo.add_argument('--source-file', help='Local backup for read-only restore preview')
+    odoo.add_argument('--sealed-snapshot', action='store_true', help='Preview a sealed in-memory copy (maximum 128 MiB)')
+    odoo.add_argument('--source-host', help='SSH host containing an existing Odoo backup')
+    odoo.add_argument('--source-user', help='SSH user for the backup source')
+    odoo.add_argument('--source-path', help='Absolute remote backup path')
+    odoo.add_argument('--known-hosts', help='Absolute path to trusted SSH known_hosts')
+    odoo.add_argument('--source-port', type=int, help='SSH port (default: 22)')
+    odoo.add_argument('--trust-source', action='store_true', help='Authorize reading the specified backup source')
+    odoo.add_argument('--preview', action='store_true', help='Inspect backup without restoring')
+    odoo.add_argument('--stage', action='store_true', help='Stage sensitive backup files without restoring')
+    odoo.add_argument('--confirm-stage', action='store_true', help='Authorize retaining sensitive staging files')
+    odoo.add_argument('--verify-stage', help='Check a previously staged backup against its local journal')
+    odoo.add_argument('--max-backup-mib', type=int, help='Maximum sealed backup size in MiB (1–2048; default 128)')
+    odoo.add_argument('--module', help='Odoo addon technical name')
+    odoo.add_argument('--mode', choices=['unit', 'integration'])
+    odoo.add_argument('--test-tags', help='Native Odoo addon, class or method selector')
+    odoo.add_argument('--test-file', help='Test file selection (currently subject to verification)')
+    args = parser.parse_args()
+    if args.command == 'workspace' and args.check_readiness and args.action != 'status':
+        print('BLOCKED: readiness checks apply only to workspace status.', file=sys.stderr)
+        return BLOCKED
+    if args.command == 'odoo' and (args.debug_port is not None or args.local_port is not None) and args.action != 'debug-forward':
+        print('BLOCKED: forwarding ports apply only to debug-forward.', file=sys.stderr)
+        return BLOCKED
+    if args.command == 'odoo' and args.verify_stage is not None and args.action != 'restore':
+        print('BLOCKED: stage verification applies only to restore.', file=sys.stderr)
+        return BLOCKED
+    if args.command == 'odoo' and args.daemon_id is not None and args.action != 'test':
+        print('BLOCKED: --daemon-id applies only to isolated tests.', file=sys.stderr)
+        return BLOCKED
+    if args.command == 'odoo' and (args.stage or args.confirm_stage) and args.action != 'restore':
+        print('BLOCKED: staging options apply only to restore.', file=sys.stderr)
+        return BLOCKED
+    if args.command == 'odoo' and args.max_backup_mib is not None:
+        if (args.action != 'restore' or not 1 <= args.max_backup_mib <= 2048
+                or not (args.stage or args.sealed_snapshot or args.source_host)):
+            print('BLOCKED: backup size limit applies only to sealed restore sources (1–2048 MiB).', file=sys.stderr)
+            return BLOCKED
+    if args.command == 'odoo' and args.action == 'restore' and (args.preview and args.stage or args.confirm_stage and not args.stage):
+        print('BLOCKED: choose preview or authorized staging.', file=sys.stderr)
+        return BLOCKED
+    if args.command == 'odoo' and args.confirm_database is not None and args.action != 'init':
+        print('BLOCKED: --confirm-database applies only to Odoo database initialization.', file=sys.stderr)
+        return BLOCKED
+    if args.command == 'setup' and not (args.preview or args.init_state or args.apply_network):
+        args.preview = True
+    if args.command == 'setup' and (args.network or args.proxy or args.ai) and not args.preview:
+        print('BLOCKED: --network, --proxy, and --ai require --preview.', file=sys.stderr)
+        return BLOCKED
+    if (args.command == 'setup' and not args.apply_network
+            and (args.daemon_socket or args.daemon_id or args.trust_daemon or args.confirm_network)):
+        print('BLOCKED: daemon and confirmation options require --apply-network.', file=sys.stderr)
+        return BLOCKED
+    if args.command == 'setup' and args.apply_network:
+        if (not args.trust_daemon or args.confirm_network != args.apply_network
+                or not args.daemon_socket or not args.daemon_id
+                or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}', args.apply_network)
+                or not re.fullmatch(r'[a-zA-Z0-9:_.-]{1,128}', args.daemon_id)):
+            print('BLOCKED: explicit daemon trust, daemon ID, socket, and matching network confirmation required.', file=sys.stderr)
+            return BLOCKED
+        if read_os_release() not in (('ubuntu', '22.04'), ('ubuntu', '24.04')):
+            print('BLOCKED: unsupported OS; network was not changed.', file=sys.stderr)
+            return BLOCKED
+        try:
+            adapter = setup_support.PinnedDocker(args.daemon_socket)
+            directory = open_state_dir(args.state_dir)
+            try:
+                print('Docker socket: {}'.format(adapter.endpoint))
+                print('Expected daemon: {}'.format(args.daemon_id))
+                print('Network to create: {}'.format(args.apply_network), flush=True)
+                result = setup_support.create_workspace_network(
+                    adapter, args.apply_network, args.daemon_id,
+                    authorized=True, trusted_daemon=True, journal_dir_fd=directory)
+            finally:
+                os.close(directory)
+        except ValueError as error:
+            print('BLOCKED: ' + str(error), file=sys.stderr)
+            return BLOCKED
+        print(json.dumps(result, sort_keys=True))
+        print('BLOCKED: full host setup and workspace readiness are not yet verified.')
+        return BLOCKED
+    if args.command == 'doctor' or (args.command == 'setup' and (args.preview or args.init_state)):
+        checks = doctor()
+        for name, passed in checks.items():
+            print('{}: {}'.format(name, 'OK' if passed else 'BLOCKED'))
+        if args.command == 'setup' and args.preview:
+            try:
+                report = setup_support.inspect_host(network=args.network)
+                plan = setup_support.plan_setup(report, proxy=args.proxy, ai=args.ai)
+            except ValueError as error:
+                print('BLOCKED: ' + str(error), file=sys.stderr)
+                return BLOCKED
+            for name, check in plan['checks'].items():
+                print('{}: {} — {}'.format(name, check['status'].upper(), check['detail']))
+            for name, detail in plan['components'].items():
+                print('{}: {}'.format(name, detail))
+            print('Preview only: no host or Docker resources were changed.')
+            print('Pending: workspace network, SSH/firewall review, and optional proxy/AI setup.')
+        if args.command == 'setup' and args.init_state:
+            try:
+                if not checks['supported_os']:
+                    raise ValueError('unsupported OS; state directory was not changed')
+                if not valid_local_path(args.state_dir):
+                    raise ValueError('state directory must be absolute, normalized and printable')
+                print('Preparing private state directory: {}'.format(args.state_dir), flush=True)
+                prepare_state_dir(args.state_dir)
+            except ValueError as error:
+                print('BLOCKED: ' + str(error), file=sys.stderr)
+                return BLOCKED
+            print('Private state directory prepared; no Docker resources were changed.')
+        print('BLOCKED: additional prerequisites and workspace readiness have not been checked.')
+        return BLOCKED
+    try:
+        if args.command == 'secret':
+            if args.action == 'check':
+                if not args.path or args.workspace or args.key or args.format != 'value':
+                    raise ValueError('secret check requires only a path')
+                check_secret(args.path)
+                print('Secret file permissions valid; contents not displayed.')
+                return 0
+            if args.path or not args.workspace or not args.key:
+                raise ValueError('secret create/status requires --workspace and --key')
+            settings = load_config(args.config)
+            if args.workspace not in settings['workspaces']:
+                raise ValueError('workspace not found')
+            if args.action == 'status':
+                if args.format != 'value':
+                    raise ValueError('--format applies only to secret creation')
+                workspace_secret_status(args.state_dir, args.workspace, args.key)
+                print('Secret available; contents not displayed.')
+                return 0
+            if not sys.stdin.isatty() or not sys.stderr.isatty():
+                raise ValueError('secret input requires an interactive terminal')
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', getpass.GetPassWarning)
+                    value = getpass.getpass('Secret value: ')
+            except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+                raise ValueError('secret input was cancelled or could not be hidden')
+            if args.format == 'postgres-env':
+                if not re.fullmatch(r'[A-Za-z0-9_-]{16,256}', value):
+                    raise ValueError('database secret must contain 16 to 256 letters, digits, underscores or hyphens')
+                value = 'PASSWORD={}\nPOSTGRES_PASSWORD={}\n'.format(value, value)
+            create_workspace_secret(args.state_dir, args.workspace, args.key, value)
+            print('Secret created; contents not displayed.')
+            return 0
+        settings = load_config(args.config)
+        if args.command == 'config':
+            print('Configuration valid.')
+            return 0
+        if args.command == 'init':
+            if args.start and not args.create:
+                raise ValueError('--start requires --create')
+            if args.create:
+                if (args.template or args.odoo_image or args.postgres_image or args.container_id
+                        or not args.workspace or args.workspace not in settings['workspaces']
+                        or not args.daemon_socket or not args.daemon_id or not args.secret_key
+                        or not re.fullmatch(r'[a-zA-Z0-9:_.-]{1,128}', args.daemon_id)
+                        or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', args.secret_key)
+                        or not args.trust_daemon or not args.trust_code or args.confirm_workspace != args.workspace):
+                    raise ValueError('workspace creation requires a saved template, secret key, daemon socket and ID, '
+                                     'trusted code and daemon, and matching workspace confirmation')
+                if read_os_release() not in (('ubuntu', '22.04'), ('ubuntu', '24.04')):
+                    raise ValueError('unsupported OS; workspace was not created')
+                from src.workspace import DockerContainerAdapter, preflight_registration, register_workspace, _directory_identity
+                from src.workspace_template import read_template, _check_secret_env
+                from src.workspace_provision import provision_workspace
+                from src.template_evidence import build_expectations
+                from src.service_evidence import DockerServiceAdapter, inspect_services
+                target = settings['workspaces'][args.workspace]
+                adapter = DockerContainerAdapter(args.daemon_socket, max_output=65536)
+                initial_identity = preflight_registration(args.state_dir, args.workspace, target, args.daemon_id)
+                directory = open_state_dir(args.state_dir)
+                secret_path = os.path.join(args.state_dir, 'secrets', args.workspace, args.secret_key)
+                filename = 'workspace-' + args.workspace + '.compose.json'
+                journal_name = 'provision-' + args.workspace + '.json'
+                try:
+                    template = read_template(directory, filename, args.workspace, target['path'], target['database'], secret_path)
+                    password = _check_secret_env(secret_path)
+                    def revalidate():
+                        return (_directory_identity(target['path']) == initial_identity
+                                and read_template(directory, filename, args.workspace, target['path'],
+                                                  target['database'], secret_path) == template)
+                    def verify_created(ids, resources):
+                        registration = {'status': 'IDENTIFIED', 'endpoint': adapter.endpoint,
+                                        'daemon_id': args.daemon_id, 'container_ids': ids, 'resources': resources}
+                        observer = DockerServiceAdapter(adapter)
+                        expected = build_expectations(args.workspace, target, registration, template, adapter, observer)
+                        return inspect_services(expected, observer).get('expected_metadata_matches') is True
+                    def register(ids, resources):
+                        register_workspace(args.state_dir, args.workspace, target, args.daemon_id, ids, adapter,
+                                           confirmed=True, resources=resources)
+                    def start_services():
+                        from src.workspace import inspect_registered
+                        from src.lifecycle import run_lifecycle
+                        registration = inspect_registered(args.state_dir, args.workspace, target, adapter)
+                        observer = DockerServiceAdapter(adapter)
+                        expected = build_expectations(args.workspace, target, registration, template, adapter, observer)
+                        return run_lifecycle('start', args.workspace, target, registration, expected, adapter,
+                                             lambda item: inspect_services(item, observer), authorized=True)
+                    def journal(record, replace):
+                        setup_support._journal_write(directory, journal_name, record, replace=replace)
+                    print('workspace: {}'.format(args.workspace))
+                    print('path: {}'.format(target['path']))
+                    print('database: {}'.format(target['database']))
+                    print('Docker socket: {}'.format(adapter.endpoint))
+                    print('expected daemon: {}'.format(args.daemon_id))
+                    print('operation: create new network, anonymous volumes, and service containers{}'.format(
+                          '; then start services' if args.start else ' (stopped)'), flush=True)
+                    result = provision_workspace(args.workspace, target, template, password, args.daemon_id,
+                                                 adapter, journal, register, revalidate, verify_created,
+                                                 authorized=True, trusted_code=True, trusted_daemon=True,
+                                                 start_services=start_services if args.start else None)
+                    password = None
+                finally:
+                    os.close(directory)
+                print(json.dumps(result, sort_keys=True))
+                return BLOCKED
+            if args.template:
+                if (not args.workspace or args.workspace not in settings['workspaces']
+                        or not args.odoo_image or not args.postgres_image or not args.secret_key
+                        or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', args.secret_key)
+                        or args.daemon_socket or args.daemon_id or args.container_id
+                        or args.trust_daemon or args.trust_code or args.confirm_workspace):
+                    raise ValueError('template requires workspace, both image digests and secret key only')
+                if read_os_release() not in (('ubuntu', '22.04'), ('ubuntu', '24.04')):
+                    raise ValueError('unsupported OS; template was not written')
+                from src.workspace_template import build_template, write_template
+                target = settings['workspaces'][args.workspace]
+                secret_path = os.path.join(args.state_dir, 'secrets', args.workspace, args.secret_key)
+                template = build_template(args.workspace, target['path'], target['database'], secret_path,
+                                          args.odoo_image, args.postgres_image)
+                filename = 'workspace-' + args.workspace + '.compose.json'
+                directory = open_state_dir(args.state_dir)
+                try:
+                    print('workspace: {}'.format(args.workspace))
+                    print('path: {}'.format(target['path']))
+                    print('database: {}'.format(target['database']))
+                    print('template: {}'.format(os.path.join(args.state_dir, filename)), flush=True)
+                    write_template(directory, filename, template)
+                finally:
+                    os.close(directory)
+                print('Template created; no services started. Image trust and resource conflicts remain unverified.')
+                print('BLOCKED: workspace initialization is incomplete.')
+                return BLOCKED
+            if args.odoo_image or args.postgres_image or args.secret_key or args.trust_code:
+                raise ValueError('image and secret-key options require --template')
+            if (not args.workspace or args.workspace not in settings['workspaces']
+                    or args.confirm_workspace != args.workspace or not args.trust_daemon
+                    or not args.daemon_socket or not args.daemon_id or not args.container_id
+                    or not re.fullmatch(r'[a-zA-Z0-9:_.-]{1,128}', args.daemon_id)
+                    or any(not re.fullmatch(r'[a-f0-9]{64}', item) for item in args.container_id)):
+                raise ValueError('registration requires workspace, daemon socket and ID, full container IDs, '
+                                 'daemon trust, and matching workspace confirmation')
+            if read_os_release() not in (('ubuntu', '22.04'), ('ubuntu', '24.04')):
+                raise ValueError('unsupported OS; workspace was not registered')
+            from src.workspace import DockerContainerAdapter, register_workspace
+            adapter = DockerContainerAdapter(args.daemon_socket)
+            target = settings['workspaces'][args.workspace]
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print('database: {}'.format(target['database']))
+            print('Docker socket: {}'.format(adapter.endpoint))
+            print('expected daemon: {}'.format(args.daemon_id))
+            for container in args.container_id:
+                print('container: {}'.format(container))
+            sys.stdout.flush()
+            register_workspace(args.state_dir, args.workspace, target, args.daemon_id,
+                               args.container_id, adapter, confirmed=True)
+            print('Workspace targets registered; relationship to services and readiness are not verified.')
+            print('BLOCKED: workspace initialization is incomplete.')
+            return BLOCKED
+        if args.command == 'workspace' and args.action == 'list':
+            if (args.workspace is not None or args.daemon_socket is not None or args.evidence_file is not None
+                    or args.use_template or args.secret_key or args.trust_daemon or args.confirm_workspace):
+                raise ValueError('workspace target options are not supported for list')
+            for name in sorted(settings['workspaces']):
+                print(name)
+            return 0
+        if args.command == 'workspace' and args.action == 'select':
+            if (args.daemon_socket is not None or args.evidence_file is not None or args.use_template
+                    or args.secret_key or args.trust_daemon or args.confirm_workspace):
+                raise ValueError('service inspection options are only supported for status')
+            name = args.workspace
+            if name not in settings['workspaces']:
+                raise ValueError('select an existing workspace with --workspace')
+            select_workspace(args.state_dir, args.config, name, settings['workspaces'][name])
+            print('Selected configured workspace: {}'.format(name))
+            return 0
+        if args.command == 'workspace' and args.action == 'remove':
+            if (not args.workspace or args.workspace not in settings['workspaces']
+                    or args.daemon_socket or args.evidence_file or args.use_template
+                    or args.secret_key or args.trust_daemon or args.confirm_workspace):
+                raise ValueError('workspace removal requires only an explicitly configured workspace')
+            target = settings['workspaces'][args.workspace]
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print('database: {}'.format(target['database']))
+            print('BLOCKED: resource ownership is not established; inspect resources manually. '
+                  'No configuration, container, database or filestore was deleted.', file=sys.stderr)
+            return BLOCKED
+        if args.command == 'workspace' and args.action == 'status':
+            if args.trust_daemon or args.confirm_workspace:
+                raise ValueError('trust and confirmation options apply only to start or stop')
+            if (args.evidence_file or args.use_template) and not args.daemon_socket:
+                raise ValueError('service evidence requires an explicit daemon socket')
+            if args.secret_key and not args.use_template:
+                raise ValueError('secret key for workspace status requires the saved template')
+            if args.check_readiness and (not args.daemon_socket or not (args.evidence_file or args.use_template)):
+                raise ValueError('readiness checks require a daemon socket and service evidence')
+            name = args.workspace
+            if name is None:
+                name = selected_workspace(args.state_dir, args.config, settings['workspaces'])
+                if name is None:
+                    if len(settings['workspaces']) != 1:
+                        raise ValueError('select an explicit workspace')
+                    name = next(iter(settings['workspaces']))
+            if name not in settings['workspaces']:
+                raise ValueError('workspace not found')
+            target = settings['workspaces'][name]
+            print('workspace: {}'.format(name))
+            print('path: {}'.format(target['path']))
+            print('database: {}'.format(target['database']))
+            if args.daemon_socket:
+                from src.workspace import DockerContainerAdapter, inspect_registered
+                adapter = DockerContainerAdapter(args.daemon_socket)
+                result = inspect_registered(args.state_dir, name, target, adapter)
+                print(json.dumps(result, sort_keys=True))
+                if args.evidence_file or args.use_template:
+                    from src.service_evidence import DockerServiceAdapter, inspect_services
+                    expected = load_expected_target(name, target, result, adapter, args.state_dir,
+                                                    args.evidence_file, args.use_template, args.secret_key)
+                    if (not isinstance(expected, dict) or expected.get('database') != target['database']
+                            or expected.get('project') != 'devps-' + name
+                            or expected.get('endpoint') != args.daemon_socket
+                            or expected.get('daemon_id') != result['daemon_id']
+                            or result['status'] != 'IDENTIFIED'
+                            or not isinstance(expected.get('services'), list)):
+                        raise ValueError('service expectations do not match registered workspace')
+                    try:
+                        ids = [service['container_id'] for service in expected['services']]
+                        code_sources = [mount['source'] for service in expected['services']
+                                        for mount in service['mounts'] if mount['purpose'] == 'code']
+                    except (KeyError, TypeError):
+                        raise ValueError('invalid service expectations') from None
+                    if (not all(isinstance(item, str) for item in ids)
+                            or sorted(ids) != sorted(result['container_ids']) or code_sources != [target['path']]):
+                        raise ValueError('service expectations do not match registered workspace')
+                    evidence = inspect_services(expected, DockerServiceAdapter(adapter))
+                    print(json.dumps(evidence, sort_keys=True))
+                    if args.check_readiness:
+                        from src.lifecycle import verify_binding
+                        from src.workspace_readiness import inspect_readiness
+                        observer = lambda item: inspect_services(item, DockerServiceAdapter(adapter))
+                        verifier = lambda: verify_binding(name, target, result, expected, adapter, observer)
+                        readiness = inspect_readiness(target, adapter, verifier)
+                        print(json.dumps(readiness, sort_keys=True))
+            print('BLOCKED: daemon and service identity and readiness not verified')
+            return BLOCKED
+        if args.command in ('workspace', 'odoo') and args.action in ('start', 'stop'):
+            if (not args.workspace or args.workspace not in settings['workspaces']
+                    or not args.daemon_socket or bool(args.evidence_file) == bool(args.use_template) or not args.trust_daemon
+                    or args.confirm_workspace != args.workspace):
+                raise ValueError('start/stop requires explicit workspace, daemon socket, service evidence, '
+                                 'daemon and image trust, and matching workspace confirmation')
+            if args.command == 'odoo' and any((args.source_file, args.sealed_snapshot, args.source_host,
+                    args.source_user, args.source_path, args.known_hosts, args.source_port is not None,
+                    args.trust_source, args.preview, args.module, args.mode, args.test_tags, args.test_file,
+                    args.trust_code)):
+                raise ValueError('test and restore options do not apply to start/stop')
+            if args.secret_key and not args.use_template:
+                raise ValueError('secret key for start/stop requires the saved template')
+            from src.workspace import DockerContainerAdapter, inspect_registered
+            from src.service_evidence import DockerServiceAdapter, inspect_services
+            from src.lifecycle import run_lifecycle
+            target = settings['workspaces'][args.workspace]
+            adapter = DockerContainerAdapter(args.daemon_socket)
+            registration = inspect_registered(args.state_dir, args.workspace, target, adapter)
+            expected = load_expected_target(args.workspace, target, registration, adapter, args.state_dir,
+                                            args.evidence_file, args.use_template, args.secret_key)
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print('database: {}'.format(target['database']))
+            print('Docker socket: {}'.format(adapter.endpoint))
+            print('daemon: {}'.format(registration['daemon_id']))
+            for container in registration['container_ids']:
+                print('container: {}'.format(container))
+            print('operation: {}'.format(args.action), flush=True)
+            result = run_lifecycle(args.action, args.workspace, target, registration, expected, adapter,
+                                   lambda item: inspect_services(item, DockerServiceAdapter(adapter)), authorized=True,
+                                   service='odoo' if args.command == 'odoo' else 'workspace')
+            print(json.dumps(result, sort_keys=True))
+            return 0 if result['status'] == 'OK' else BLOCKED
+        if args.command == 'odoo' and args.action == 'restore' and args.verify_stage is not None:
+            if any((args.preview, args.stage, args.confirm_stage, args.source_file, args.sealed_snapshot,
+                    args.source_host, args.source_user, args.source_path, args.known_hosts,
+                    args.source_port is not None, args.trust_source, args.max_backup_mib is not None,
+                    args.daemon_socket, args.evidence_file, args.use_template, args.trust_daemon,
+                    args.confirm_workspace, args.trust_code, args.secret_key,
+                    args.module, args.mode, args.test_tags, args.test_file)):
+                raise ValueError('stage verification cannot be combined with source or service options')
+            if (not args.workspace or args.workspace not in settings['workspaces']
+                    or not re.fullmatch(r'restore-[a-f0-9]{32}', args.verify_stage)):
+                raise ValueError('stage verification requires an explicit workspace and valid stage name')
+            from src.restore_stage import verify_stage
+            ensure_sensitive_state_outside_git(args.state_dir)
+            target = settings['workspaces'][args.workspace]
+            directory = open_state_dir(args.state_dir)
+            try:
+                result = verify_stage(directory, args.verify_stage, args.workspace, target['database'])
+            finally:
+                os.close(directory)
+            print('workspace: {}'.format(args.workspace))
+            print('database: {}'.format(target['database']))
+            print(json.dumps(result, sort_keys=True))
+            print('BLOCKED: verification does not restore the database or prove isolation.')
+            return BLOCKED
+        if args.command == 'odoo' and args.action == 'restore' and (args.preview or args.stage):
+            if any((args.module, args.mode, args.test_tags, args.test_file)):
+                raise ValueError('test options do not apply to restore')
+            if any((args.daemon_socket, args.evidence_file, args.use_template, args.trust_daemon, args.confirm_workspace,
+                    args.trust_code, args.secret_key)):
+                raise ValueError('service lifecycle options do not apply to restore preview')
+            if not args.workspace or args.workspace not in settings['workspaces']:
+                raise ValueError('select an explicit configured workspace')
+            if args.stage and not args.confirm_stage:
+                raise ValueError('staging requires authorization to retain sensitive backup files')
+            remote = any((args.source_host, args.source_user, args.source_path, args.known_hosts, args.trust_source))
+            if bool(args.source_file) == bool(remote):
+                raise ValueError('choose one local backup file or one complete SSH backup source')
+            if not remote and args.source_port is not None:
+                raise ValueError('--source-port applies only to an SSH backup source')
+            from src.restore import inspect_backup, inspect_snapshot, sealed_snapshot
+            target = settings['workspaces'][args.workspace]
+            if args.stage:
+                ensure_sensitive_state_outside_git(args.state_dir)
+            if remote:
+                if (not args.trust_source or not all((args.source_host, args.source_user,
+                                                       args.source_path, args.known_hosts))
+                        or args.sealed_snapshot):
+                    raise ValueError('SSH preview requires explicit trusted source and known-hosts; snapshot is automatic')
+                from src.ssh_backup import fetch_backup, validate_target
+                port = args.source_port if args.source_port is not None else 22
+                validate_target(host=args.source_host, user=args.source_user, remote_path=args.source_path, port=port)
+                print(json.dumps({'workspace': args.workspace, 'database': target['database'],
+                                  'source_host': args.source_host, 'source_user': args.source_user,
+                                  'source_path': args.source_path, 'source_port': port}, sort_keys=True),
+                      flush=True)
+                snapshot, acquisition = fetch_backup(host=args.source_host, user=args.source_user,
+                    remote_path=args.source_path, known_hosts=args.known_hosts,
+                    trusted_source=True, port=port, **({'max_bytes': args.max_backup_mib * 1024 ** 2}
+                                                      if args.max_backup_mib is not None else {}))
+                with snapshot:
+                    if args.stage:
+                        from src.restore_stage import stage_snapshot
+                        directory = open_state_dir(args.state_dir)
+                        try:
+                            result = stage_snapshot(snapshot, directory, inspect_snapshot,
+                                                    workspace=args.workspace, database=target['database'], authorized=True)
+                        finally:
+                            os.close(directory)
+                    else:
+                        result = inspect_snapshot(snapshot)
+                print(json.dumps(acquisition, sort_keys=True))
+            elif args.stage:
+                from src.restore_stage import stage_snapshot
+                with sealed_snapshot(args.source_file, **({'max_bytes': args.max_backup_mib * 1024 ** 2}
+                                                         if args.max_backup_mib is not None else {})) as snapshot:
+                    directory = open_state_dir(args.state_dir)
+                    try:
+                        result = stage_snapshot(snapshot, directory, inspect_snapshot,
+                                                workspace=args.workspace, database=target['database'], authorized=True)
+                    finally:
+                        os.close(directory)
+            elif args.sealed_snapshot:
+                with sealed_snapshot(args.source_file, **({'max_bytes': args.max_backup_mib * 1024 ** 2}
+                                                         if args.max_backup_mib is not None else {})) as snapshot:
+                    result = inspect_snapshot(snapshot)
+                print('Source checked using a sealed in-memory snapshot (maximum {} MiB).'.format(args.max_backup_mib or 128))
+            else:
+                result = inspect_backup(args.source_file)
+            print('workspace: {}'.format(args.workspace))
+            print('database: {}'.format(target['database']))
+            print(json.dumps(result, sort_keys=True))
+            return BLOCKED
+        if args.command == 'odoo' and args.action == 'test' and args.preview:
+            if any((args.source_file, args.sealed_snapshot, args.source_host, args.source_user,
+                    args.source_path, args.known_hosts, args.source_port is not None, args.trust_source)):
+                raise ValueError('backup source options do not apply to tests')
+            if any((args.daemon_socket, args.daemon_id, args.evidence_file, args.use_template, args.trust_daemon, args.confirm_workspace,
+                    args.trust_code, args.secret_key)):
+                raise ValueError('service lifecycle options do not apply to test preview')
+            if not args.workspace or args.workspace not in settings['workspaces']:
+                raise ValueError('select an explicit configured workspace')
+            if not args.module:
+                raise ValueError('test preview requires --module')
+            from src.addon import inspect_addon
+            from src.test_runner import plan_test
+            target = settings['workspaces'][args.workspace]
+            inspect_addon(target['path'], args.module)
+            plan = plan_test(target['path'], args.module, args.mode or 'integration', args.test_tags, args.test_file)
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print(json.dumps(plan, sort_keys=True))
+            print('BLOCKED: preview only; isolated execution and selected tests have not been verified.')
+            return BLOCKED
+        if args.command == 'odoo' and args.action == 'test':
+            if (not args.workspace or args.workspace not in settings['workspaces'] or not args.module
+                    or not args.daemon_socket or not args.daemon_id or not args.trust_daemon
+                    or not args.trust_code or args.confirm_workspace != args.workspace):
+                raise ValueError('isolated test requires workspace, addon, daemon socket and ID, trusted code and daemon, '
+                                 'and matching workspace confirmation')
+            if any((args.source_file, args.sealed_snapshot, args.source_host, args.source_user, args.source_path,
+                    args.known_hosts, args.source_port is not None, args.trust_source, args.evidence_file,
+                    args.use_template, args.secret_key)):
+                raise ValueError('backup and service evidence options do not apply to isolated tests')
+            if (not re.fullmatch(r'unix:///[A-Za-z0-9_./-]+', args.daemon_socket)
+                    or os.path.normpath(args.daemon_socket[7:]) != args.daemon_socket[7:]
+                    or not re.fullmatch(r'[A-Za-z0-9:_.-]{1,128}', args.daemon_id)):
+                raise ValueError('invalid Docker socket or daemon ID')
+            from src.addon import inspect_addon
+            from src.test_runner import plan_test, execute_test
+            target = settings['workspaces'][args.workspace]
+            inspect_addon(target['path'], args.module)
+            plan = plan_test(target['path'], args.module, args.mode or 'integration', args.test_tags, args.test_file)
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print('Docker socket: {}'.format(args.daemon_socket))
+            print('expected daemon: {}'.format(args.daemon_id))
+            print(json.dumps(plan, sort_keys=True), flush=True)
+            if plan.get('status') != 'ready':
+                return BLOCKED
+            result = execute_test(plan, args.daemon_socket, args.daemon_id,
+                                  trusted_code=True, trusted_daemon=True)
+            print(json.dumps(result, sort_keys=True))
+            return BLOCKED
+        if args.command == 'odoo' and args.action in ('install', 'update') and args.preview:
+            if any((args.source_file, args.sealed_snapshot, args.source_host, args.source_user,
+                    args.source_path, args.known_hosts, args.source_port is not None, args.trust_source,
+                    args.daemon_socket, args.evidence_file, args.use_template, args.trust_daemon, args.confirm_workspace,
+                    args.trust_code, args.secret_key, args.mode, args.test_tags, args.test_file)):
+                raise ValueError('test, restore, and service lifecycle options do not apply to addon preview')
+            if not args.workspace or args.workspace not in settings['workspaces'] or not args.module:
+                raise ValueError('addon preview requires explicit workspace and module')
+            from src.addon import inspect_addon
+            target = settings['workspaces'][args.workspace]
+            result = inspect_addon(target['path'], args.module)
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print('database: {}'.format(target['database']))
+            print('addon: {}'.format(result['name']))
+            print('BLOCKED: preview only; {} was not performed.'.format(args.action))
+            return BLOCKED
+        if args.command == 'odoo' and args.action in ('install', 'update'):
+            if (not args.workspace or args.workspace not in settings['workspaces'] or not args.module
+                    or not re.fullmatch(r'[a-z][a-z0-9_]{0,62}', args.module)
+                    or not args.daemon_socket or bool(args.evidence_file) == bool(args.use_template) or not args.trust_daemon
+                    or not args.trust_code or args.confirm_workspace != args.workspace
+                    or not args.secret_key or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', args.secret_key)):
+                raise ValueError('addon operation requires workspace, addon, daemon, evidence, trusted code and daemon, '
+                                 'secret key, and matching workspace confirmation')
+            if any((args.source_file, args.sealed_snapshot, args.source_host, args.source_user, args.source_path,
+                    args.known_hosts, args.source_port is not None, args.trust_source, args.mode,
+                    args.test_tags, args.test_file)):
+                raise ValueError('test and restore options do not apply to addon operations')
+            from src.workspace import DockerContainerAdapter, inspect_registered
+            from src.service_evidence import DockerServiceAdapter, inspect_services
+            from src.lifecycle import verify_binding
+            from src.addon import inspect_addon
+            from src.addon_operation import run_addon_operation
+            from src.workspace_template import _check_secret_env
+            target = settings['workspaces'][args.workspace]
+            adapter = DockerContainerAdapter(args.daemon_socket)
+            registration = inspect_registered(args.state_dir, args.workspace, target, adapter)
+            expected = load_expected_target(args.workspace, target, registration, adapter, args.state_dir,
+                                            args.evidence_file, args.use_template, args.secret_key)
+            secret_path = os.path.join(args.state_dir, 'secrets', args.workspace, args.secret_key)
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print('database: {}'.format(target['database']))
+            print('addon: {}'.format(args.module))
+            print('Docker socket: {}'.format(adapter.endpoint))
+            print('daemon: {}'.format(registration['daemon_id']))
+            for container in registration['container_ids']:
+                print('container: {}'.format(container))
+            print('operation: {}'.format(args.action), flush=True)
+            inspector = lambda item: inspect_services(item, DockerServiceAdapter(adapter))
+            verifier = lambda: verify_binding(args.workspace, target, registration, expected, adapter, inspector)
+            result = run_addon_operation(args.action, target, args.module, adapter, verifier, inspect_addon,
+                                         lambda: _check_secret_env(secret_path), authorized=True, trusted_code=True)
+            print(json.dumps(result, sort_keys=True))
+            return BLOCKED
+        if args.command == 'odoo' and args.action == 'debug-forward':
+            if (not args.workspace or args.workspace not in settings['workspaces'] or not args.daemon_socket
+                    or bool(args.evidence_file) == bool(args.use_template) or not args.trust_daemon or not args.trust_code
+                    or args.confirm_workspace != args.workspace or args.debug_port is None or args.local_port is None
+                    or not 1024 <= args.local_port <= 65535):
+                raise ValueError('debug forwarding requires workspace, daemon, evidence, trusted code and daemon, '
+                                 'ports and matching workspace confirmation')
+            if any((args.source_file, args.sealed_snapshot, args.source_host, args.source_user, args.source_path,
+                    args.known_hosts, args.source_port is not None, args.trust_source, args.mode,
+                    args.module, args.test_tags, args.test_file, args.preview)):
+                raise ValueError('test and restore options do not apply to debug forwarding')
+            if args.use_template and (not args.secret_key or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', args.secret_key)):
+                raise ValueError('debug forwarding with a template requires the workspace secret key')
+            if args.secret_key and not args.use_template:
+                raise ValueError('secret key for debug forwarding requires the saved template')
+            from src.workspace import DockerContainerAdapter, inspect_registered
+            from src.service_evidence import DockerServiceAdapter, inspect_services
+            from src.lifecycle import verify_binding
+            from src.debug_tunnel import serve_tunnel
+            target = settings['workspaces'][args.workspace]
+            adapter = DockerContainerAdapter(args.daemon_socket)
+            registration = inspect_registered(args.state_dir, args.workspace, target, adapter)
+            expected = load_expected_target(args.workspace, target, registration, adapter, args.state_dir,
+                                            args.evidence_file, args.use_template, args.secret_key)
+            print('workspace: {}'.format(args.workspace))
+            print('database: {}'.format(target['database']))
+            print('Docker socket: {}'.format(adapter.endpoint))
+            print('daemon: {}'.format(registration['daemon_id']))
+            print('container port: {}; local loopback port: {}'.format(args.debug_port, args.local_port), flush=True)
+            if args.debug_port == 5678:
+                print('Debugger has no authentication; other local users may connect while the tunnel is open.', flush=True)
+            inspector = lambda item: inspect_services(item, DockerServiceAdapter(adapter))
+            verifier = lambda: verify_binding(args.workspace, target, registration, expected, adapter, inspector)
+            result = serve_tunnel(adapter, verifier, args.debug_port, args.local_port, authorized=True)
+            print(json.dumps(result, sort_keys=True))
+            return BLOCKED
+        if args.command == 'odoo' and args.action in ('shell', 'debug'):
+            if (not args.workspace or args.workspace not in settings['workspaces'] or not args.daemon_socket
+                    or bool(args.evidence_file) == bool(args.use_template) or not args.trust_daemon or not args.trust_code
+                    or args.confirm_workspace != args.workspace or not args.secret_key
+                    or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', args.secret_key)):
+                raise ValueError('{} requires workspace, daemon, evidence, trusted code and daemon, '
+                                 'secret key, and matching workspace confirmation'.format(args.action))
+            if any((args.source_file, args.sealed_snapshot, args.source_host, args.source_user, args.source_path,
+                    args.known_hosts, args.source_port is not None, args.trust_source, args.mode,
+                    args.module, args.test_tags, args.test_file, args.preview)):
+                raise ValueError('test and restore options do not apply to shell or debug')
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise ValueError('{} requires an interactive terminal'.format(args.action))
+            from src.workspace import DockerContainerAdapter, inspect_registered
+            from src.service_evidence import DockerServiceAdapter, inspect_services
+            from src.lifecycle import verify_binding
+            from src.workspace_template import _check_secret_env
+            target = settings['workspaces'][args.workspace]
+            adapter = DockerContainerAdapter(args.daemon_socket)
+            registration = inspect_registered(args.state_dir, args.workspace, target, adapter)
+            expected = load_expected_target(args.workspace, target, registration, adapter, args.state_dir,
+                                            args.evidence_file, args.use_template, args.secret_key)
+            secret_path = os.path.join(args.state_dir, 'secrets', args.workspace, args.secret_key)
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print('database: {}'.format(target['database']))
+            print('Docker socket: {}'.format(adapter.endpoint))
+            print('daemon: {}'.format(registration['daemon_id']))
+            for container in registration['container_ids']:
+                print('container: {}'.format(container))
+            print('operation: {}'.format('interactive shell' if args.action == 'shell' else
+                                         'foreground debug; debugger and HTTP bind to container loopback'), flush=True)
+            inspector = lambda item: inspect_services(item, DockerServiceAdapter(adapter))
+            verifier = lambda: verify_binding(args.workspace, target, registration, expected, adapter, inspector)
+            if args.action == 'shell':
+                from src.odoo_interactive import run_shell
+                result = run_shell(target, adapter, verifier, lambda: _check_secret_env(secret_path),
+                                   authorized=True, terminal=True)
+            else:
+                from src.odoo_debug import run_debug
+                result = run_debug(target, adapter, verifier, lambda: _check_secret_env(secret_path),
+                                   authorized=True, trusted_code=True, terminal=True)
+            print(json.dumps(result, sort_keys=True))
+            return 0 if result['status'] == 'OK' else BLOCKED
+        if args.command == 'odoo' and args.action == 'init':
+            if (not args.workspace or args.workspace not in settings['workspaces'] or not args.daemon_socket
+                    or bool(args.evidence_file) == bool(args.use_template) or not args.trust_daemon or not args.trust_code
+                    or args.confirm_workspace != args.workspace or not args.secret_key
+                    or not re.fullmatch(r'[a-z][a-z0-9_]{0,47}', args.secret_key)
+                    or args.confirm_database != settings['workspaces'][args.workspace]['database']):
+                raise ValueError('database initialization requires workspace and database confirmation, '
+                                 'daemon, evidence, trusted code and daemon, and secret key')
+            if any((args.source_file, args.sealed_snapshot, args.source_host, args.source_user, args.source_path,
+                    args.known_hosts, args.source_port is not None, args.trust_source, args.mode,
+                    args.module, args.test_tags, args.test_file, args.preview)):
+                raise ValueError('test, restore and preview options do not apply to database initialization')
+            from src.workspace import DockerContainerAdapter, inspect_registered
+            from src.service_evidence import DockerServiceAdapter, inspect_services
+            from src.lifecycle import verify_binding
+            from src.database_init import initialize_database
+            from src.workspace_template import _check_secret_env
+            target = settings['workspaces'][args.workspace]
+            adapter = DockerContainerAdapter(args.daemon_socket)
+            registration = inspect_registered(args.state_dir, args.workspace, target, adapter)
+            expected = load_expected_target(args.workspace, target, registration, adapter, args.state_dir,
+                                            args.evidence_file, args.use_template, args.secret_key)
+            secret_path = os.path.join(args.state_dir, 'secrets', args.workspace, args.secret_key)
+            print('workspace: {}'.format(args.workspace))
+            print('path: {}'.format(target['path']))
+            print('new database: {}'.format(target['database']))
+            print('Docker socket: {}'.format(adapter.endpoint))
+            print('daemon: {}'.format(registration['daemon_id']))
+            for container in registration['container_ids']:
+                print('container: {}'.format(container))
+            print('operation: create new database and initialize base', flush=True)
+            inspector = lambda item: inspect_services(item, DockerServiceAdapter(adapter))
+            verifier = lambda: verify_binding(args.workspace, target, registration, expected, adapter, inspector)
+            result = initialize_database(target, adapter, verifier, lambda: _check_secret_env(secret_path),
+                                         authorized=True, trusted_code=True)
+            print(json.dumps(result, sort_keys=True))
+            return BLOCKED
+    except ValueError as error:
+        print('BLOCKED: ' + str(error), file=sys.stderr)
+        return BLOCKED
+    print('BLOCKED: operation is not implemented.', file=sys.stderr)
+    return BLOCKED
+
+
+if __name__ == '__main__':
+    sys.exit(main())
