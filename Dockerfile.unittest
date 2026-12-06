@@ -10,7 +10,7 @@ WORKDIR /workspace
 COPY .agents/skills/odoo-unit-test/examples/requirements.txt /tmp/test-requirements.txt
 COPY .agents/skills/odoo-unit-test/scripts/ /opt/odoo-unit-test/scripts/
 COPY .agents/skills/odoo-unit-test/examples/ /opt/odoo-unit-test/examples/
-COPY requirements-test.txt /tmp/addons-requirements.txt
+COPY requirements.txt /tmp/addons-requirements.txt
 
 USER root
 RUN python3 -m pip install --no-cache-dir --upgrade pip==23.3.2 \
