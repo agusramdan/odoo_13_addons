@@ -4,7 +4,7 @@ Date: [YYYY-MM-DD]
 Status: [draft | approved | dropped]
 
 ## Problem
-[Jelaskan masalah pengguna saat ini dalam 1–3 kalimat. Fokus pada apa yang tidak bisa dilakukan pengguna atau hambatan yang terjadi.]
+Jalan kan prompt.md
 
 ## Proposed Outcome
 [Apa perubahan nyata yang ingin dicapai setelah fitur ini dirilis? Hindari menyebut solusi teknis dulu.]
