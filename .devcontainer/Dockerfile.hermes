@@ -106,10 +106,13 @@ RUN uv tool install --python 3.14 graphifyy \
     && mkdocs --version \
     && /home/${USERNAME}/.local/share/uv/tools/mkdocs/bin/python -c "import weasyprint, mkdocs_with_pdf, ruamel.yaml"
 
-# 7. Install OpenAI Codex CLI ke /home/dev/.local/bin
+# 7. Install Codex dan Engram ke /home/dev/.local/bin
 RUN npm install -g @openai/codex \
+    && npm install --prefix /home/${USERNAME}/.local/engram @sentropic/engram@0.29.1 \
+    && ln -sfn /home/${USERNAME}/.local/engram/node_modules/.bin/engram /home/${USERNAME}/.local/bin/engram \
     && npm cache clean --force \
-    && codex --version
+    && codex --version \
+    && engram --version
 
 WORKDIR /workspace
 
