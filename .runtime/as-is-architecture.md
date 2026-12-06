@@ -1,0 +1,16 @@
+# Kondisi Saat Ini: Development di VPS
+
+Analisis berdasarkan pembacaan repository pada branch `dev-vps`; tidak ada pemeriksaan langsung pada VPS atau eksekusi stack. Knowledge graph `graphify-out/graph.json` tidak tersedia.
+
+| Komponen | Perilaku yang tertulis | Bukti |
+| --- | --- | --- |
+| Workspace | Devcontainer menggunakan service `hermes`, workspace `/workspace`, user `dev`, Docker outside of Docker, port forwarding Odoo dan debugger, serta perintah post-create. | `.devcontainer/devcontainer.json:3`, `:8`, `:10`, `:42`, `:63` |
+| Layanan | Compose mendefinisikan PostgreSQL 10, Odoo, dan Hermes; workspace di-mount ke Odoo dan Hermes, database dan filestore menggunakan volume, dan Odoo tidak langsung dijalankan saat container mulai. | `.devcontainer/docker-compose.yml:2`, `:25`, `:41`, `:46`, `:57`, `:81`, `:91` |
+| Akses Docker | Socket Docker host di-mount ke Hermes; devcontainer juga menjalankan `chmod 666` pada socket saat start. Akses ini memberi kekuasaan besar atas daemon dan host, sehingga container tidak membuktikan isolasi keamanan dari host. | `.devcontainer/docker-compose.yml:81`, `.devcontainer/devcontainer.json:27`, `:64` |
+| Inisialisasi | Post-create mencoba build image unit test, menunggu database, membuat database development bila tidak ada, menginisialisasi base jika tabel belum ada, serta menyiapkan kontrol Odoo dan graph. Kegagalan build unit test tidak menghentikan setup; menunggu database tidak memiliki batas waktu dalam kode ini. | `.devcontainer/post-create.sh:32`, `:89`, `:94`, `:101`, `:158`, `:161` |
+| Operasi Odoo | `odoo-ctl` menawarkan start, stop, init, debug, update, test dan shell melalui `docker exec`. Perintah test menggunakan database development yang dipilih, bukan lingkungan tes terisolasi. | `.devcontainer/odoo-ctl.sh:4`, `:28`, `:40`, `:44`, `:51`, `:58` |
+| Setup VPS | Skrip interaktif memerlukan root, dapat memasang Docker, mengubah SSH dan firewall, membuat network/volume dan menjalankan stack Caddy/LiteLLM. Pilihan migrasi menghapus container bernama `caddy` tanpa pemeriksaan kepemilikan yang terlihat. | `.devcontainer/setup-vps.sh:21`, `:59`, `:68`, `:81`, `:102`, `:109`, `:126`, `:134`, `:290` |
+| Akses klien | Skrip klien Linux dan Windows mengonfigurasi provider SSH DevPod; dokumentasi menyebut VS Code dan JetBrains. Jalur SSH langsung dengan kemampuan setara belum didokumentasikan secara memadai dalam berkas yang ditinjau. | `.devcontainer/setup-client-linux.sh:84`, `.devcontainer/setup-client-windows.ps1:75`, `.devcontainer/README.md:24` |
+| Verifikasi tes | Skill Testcontainers saat ini mendokumentasikan `UNKNOWN_ERROR` untuk eksekusi sukses; hasil itu provisional dan tidak membuktikan PASS. Docker daemon, image, dependency dan addon harus dipercaya. | `.agents/skills/odoo-testcontainers/SKILL.md` |
+
+Catatan: `odoo-ctl debug` memasukkan `--dev=xml` dalam argumen database yang sama (`.devcontainer/odoo-ctl.sh:42`); dampak aktual belum diuji. Compose menggunakan kredensial database development statis (`.devcontainer/docker-compose.yml:5`, `:74`) dan hostname Caddy spesifik (`:54`). Kesesuaian instalasi VPS, keamanan akses jaringan, akses editor dan kemampuan debugger belum diverifikasi di runtime.
