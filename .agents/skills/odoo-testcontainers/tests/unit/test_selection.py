@@ -22,7 +22,7 @@ class SelectionTests(unittest.TestCase):
                'odoo.modules.module: Ran 1 test in 0.01s\n'
                'odoo.service.server: All post-tested in 0.01s')
         result, evidence, count = target_evidence(0, log, 'browser', 'installed', 'demo', True, log_complete=True)
-        self.assertEqual(result, 'UNKNOWN_ERROR')
+        self.assertEqual(result, 'UNVERIFIED')
         self.assertEqual(evidence, 'UNKNOWN_ERROR')
         self.assertEqual(count, 1)  # Native count is not a browser count.
 

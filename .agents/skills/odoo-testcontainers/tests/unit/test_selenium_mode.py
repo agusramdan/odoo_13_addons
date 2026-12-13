@@ -55,6 +55,7 @@ class SeleniumModeTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(run_selenium(args, module, b'archive', None, False, None), 1)
             summary = json.loads(output.getvalue())
+            self.assertEqual(summary['result'], 'UNVERIFIED')
             self.assertEqual(summary['selenium_image_id'], browser_id)
             self.assertEqual(summary['provisional_evidence'], 'OBSERVED_SUCCESS_NOT_VERIFIED')
             self.assertEqual([item[0] for item in created], [pg_id, app_id, browser_id, browser_id])

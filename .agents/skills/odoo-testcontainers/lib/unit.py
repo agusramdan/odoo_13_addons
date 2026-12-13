@@ -84,6 +84,8 @@ def run_unit(args, module, archive, dockerfile):
         wrapped.start()
         exit_code = wrapped.wait(timeout=args.timeout)['StatusCode']
         log = bounded_log(wrapped)
+        if exit_code == 0:
+            result = 'UNVERIFIED'
         if args.trust_addons:
             evidence = {0: 'OBSERVED_SUCCESS_NOT_VERIFIED', 5: 'NO_TESTS_EXECUTED'}.get(exit_code, 'UNKNOWN_ERROR')
             if exit_code == 1 and re.search(r'(?m)^(?:=+\s*)?[^\n]*\b[1-9][0-9]* failed\b[^\n]*\bin [0-9.]+s(?:\s*=+)?$', log):

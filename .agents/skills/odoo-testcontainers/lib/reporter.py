@@ -12,7 +12,7 @@ def safe_summary(result):
     # ponytail: only known runner fields are safe to publish; add validated fields
     # when their provenance and secrecy are established.
     enums = {
-        'result': ('PASS', 'UNKNOWN_ERROR', 'NO_TESTS_EXECUTED', 'TEST_ASSERTION_FAILED', 'MODULE_INSTALL_FAILED', 'MODULE_UPGRADE_FAILED', 'ADDON_ORIGIN_CONFLICT', 'TIMEOUT'),
+        'result': ('PASS', 'UNVERIFIED', 'UNKNOWN_ERROR', 'NO_TESTS_EXECUTED', 'TEST_ASSERTION_FAILED', 'MODULE_INSTALL_FAILED', 'MODULE_UPGRADE_FAILED', 'ADDON_ORIGIN_CONFLICT', 'TIMEOUT'),
         'cleanup': ('PASS', 'CLEANUP_FAILED', 'NOT_VERIFIED'),
         'phase': ('provisioning', 'baseline', 'target', 'target_evaluated'),
         'diagnostic': ('IMAGE_BUILD_FAILED', 'IMAGE_RESOLUTION_FAILED', 'CONTAINER_OPERATION_FAILED', 'NETWORK_SETUP_FAILED',

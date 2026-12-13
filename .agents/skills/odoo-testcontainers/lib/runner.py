@@ -234,6 +234,12 @@ def native_count(log, module, allow_error=False):
 def target_evidence(exit_code, log, mode, state, module, trusted, log_complete=False):
     observed = evaluate(exit_code, log, 'integration' if mode in ('upgrade', 'browser') else mode, state, module, trusted=True, log_complete=log_complete) if trusted else 'NOT_VERIFIED'
     result = evaluate(exit_code, log, mode, state, module, trusted=False, log_complete=log_complete)
+    # Completion is observable but does not establish addon origin or a passing test.
+    if (log_complete and exit_code == 0 and state == 'installed'
+            and 'odoo.modules.loading: Modules loaded.' in log
+            and not re.search(r' (?:ERROR|CRITICAL) ', log)
+            and not re.search(r'Module ' + re.escape(module or '') + r': [1-9][0-9]* failures|Module ' + re.escape(module or '') + r': [0-9]+ failures, [1-9][0-9]* errors', log)):
+        result = 'UNVERIFIED'
     # ponytail: generic Odoo counts cannot prove HttpCase launched a browser.
     if mode == 'browser' and observed == 'PASS':
         observed = 'UNKNOWN_ERROR'

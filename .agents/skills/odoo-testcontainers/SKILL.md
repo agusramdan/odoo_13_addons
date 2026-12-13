@@ -18,7 +18,7 @@ Archive addon names conflicting with the standard image paths
 `/usr/lib/python3/dist-packages/odoo/addons`, `/var/lib/odoo/addons/13.0`,
 or `/mnt/extra-addons` (including `.zip` files) are rejected as
 `ADDON_ORIGIN_CONFLICT` before upload. Dynamic or altered image paths are not
-verified; this check does not prove the origin actually loaded. Successful runs return UNKNOWN_ERROR, including
+verified; this check does not prove the origin actually loaded. Completed runs return UNVERIFIED, including
 with `--trust-addons`, because loaded origins are not verified. Addon-controlled logs and
 SQL state cannot establish trustworthy results against hostile code. Even after origin
 verification, PASS requires all loaded addon code, dependencies, images and the
@@ -86,7 +86,7 @@ origins or migration effects. Infrastructure or cleanup failures fail the tests.
 
 Use `--dockerfile /path/to/Dockerfile` to build the Odoo image from a trusted Dockerfile. Its parent directory is the build context. For native HttpCase browser mode the image must contain Chromium and websocket-client. PostgreSQL is required outside unit mode. The built image remains in the Docker image cache.
 
-`--mode unit` runs the repository's `odoo-unit-test` runner for the selected addon's `tests/unit` in a network-disabled container, without PostgreSQL. By default it builds `.agents/skills/odoo-testcontainers/Dockerfile.unittest` using the repository as context. `--dockerfile` overrides that Dockerfile and uses its parent directory as context. The image must contain Python 3.7.3, pytest and the required addon dependencies. The repository must include `.agents/skills/odoo-unit-test/scripts`. Results are provisional and successful execution still yields UNKNOWN_ERROR, as addon output is not independently attested. Unit mode does not support Odoo `--test-tags`.
+`--mode unit` runs the repository's `odoo-unit-test` runner for the selected addon's `tests/unit` in a network-disabled container, without PostgreSQL. By default it builds `.agents/skills/odoo-testcontainers/Dockerfile.unittest` using the repository as context. `--dockerfile` overrides that Dockerfile and uses its parent directory as context. The image must contain Python 3.7.3, pytest and the required addon dependencies. The repository must include `.agents/skills/odoo-unit-test/scripts`. Results are provisional and completed execution still yields UNVERIFIED, as addon output is not independently attested. Unit mode does not support Odoo `--test-tags`.
 
 For separate Selenium Remote browser tests, use `--mode browser` and either `--selenium-image LOCAL_IMAGE` or `--selenium-dockerfile /path/to/Dockerfile`. Select the Odoo image separately using `--dockerfile` or `--odoo-image` (also spelled `--browser-image`); the integration Dockerfile is the default Odoo image. The Selenium image must start a Selenium server on port 4444 and contain Python 3, pytest, and the selenium Python package. The runner starts Odoo, PostgreSQL, Selenium and a pytest container on an internal network, runs `<addon>/tests/browser/`, and supplies `ODOO_URL`, `ODOO_DATABASE`, and `SELENIUM_REMOTE_URL`. Its readiness checks do not verify the addon installation state. Tests must use those values and manage their own login and fixtures. This pytest path does not run native HttpCase tests or accept `--test-tags`. It is experimental and results are provisional; see README.md for details.
 
