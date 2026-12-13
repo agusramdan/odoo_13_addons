@@ -2,21 +2,32 @@
 set -eu
 
 SKILL_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-REPO_DIR=$(pwd -P)
+REPO_DIR=$(git rev-parse --show-toplevel) || { echo 'Run from within a Git worktree.' >&2; exit 2; }
+REPO_DIR=$(CDPATH= cd -- "$REPO_DIR" && pwd -P)
 IMAGE=${ODOO_UNIT_TEST_IMAGE:-unittest:odoo13-python373}
-CONTAINER_ID=$(hostname)
-HOST_REPO_DIR=$(docker inspect "$CONTAINER_ID" --format '{{range .Mounts}}{{if eq .Destination "/workspace"}}{{.Source}}{{end}}{{end}}' 2>/dev/null || true)
-[ -n "$HOST_REPO_DIR" ] || { echo 'Cannot map /workspace to a Docker-host path; run from the configured development container.' >&2; exit 2; }
-case "$REPO_DIR" in
-  /workspace) REPO_REL= ;;
-  /workspace/*) REPO_REL=${REPO_DIR#/workspace/} ;;
-  *) echo 'Current repository must be under /workspace.' >&2; exit 2 ;;
-esac
-if [ -n "$REPO_REL" ]; then HOST_REPO_DIR=${HOST_REPO_DIR%/}/$REPO_REL; fi
-
-
 command -v docker >/dev/null 2>&1 || { echo 'Docker is required; host-Python fallback is disabled.' >&2; exit 2; }
 docker info >/dev/null 2>&1 || { echo 'Docker daemon is unavailable.' >&2; exit 2; }
+
+# The hostname may be configured independently of the container ID.
+CONTAINER_ID=$(sed -n 's|.*/containers/\([0-9a-f]\{64\}\)/hostname .*|\1|p' /proc/self/mountinfo | head -n 1)
+[ -n "$CONTAINER_ID" ] || CONTAINER_ID=$(hostname)
+MOUNTS=$(docker inspect "$CONTAINER_ID" --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Destination}}{{"\t"}}{{.Source}}{{"\n"}}{{end}}{{end}}') || {
+  echo 'Cannot inspect the current container mounts.' >&2; exit 2;
+}
+# Choose the most specific bind mount containing the worktree.
+HOST_REPO_DIR=$(printf '%s\n' "$MOUNTS" | awk -F '\t' -v repo="$REPO_DIR" '
+  $1 != "" && (repo == $1 || index(repo, $1 "/") == 1 || $1 == "/") && length($1) > best {
+    best = length($1); source = $2; destination = $1
+  }
+  END {
+    if (best) {
+      suffix = substr(repo, length(destination) + 1)
+      if (destination == "/") suffix = repo
+      sub(/\/$/, "", source)
+      print source suffix
+    }
+  }')
+[ -n "$HOST_REPO_DIR" ] || { echo 'Cannot map the Git worktree to a Docker-host bind mount.' >&2; exit 2; }
 
 # Build the repository's Odoo 13 unittest image from the devcontainer definition.
 docker build --tag "$IMAGE" --file "$REPO_DIR/.devcontainer/Dockerfile.unittest" "$REPO_DIR"
