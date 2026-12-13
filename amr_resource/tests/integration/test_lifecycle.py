@@ -1,5 +1,7 @@
 import ast
+import importlib.util
 import json
+from pathlib import Path
 
 from lxml import etree
 
@@ -46,6 +48,36 @@ class TestIssuerLifecycle(TransactionCase):
     def test_new_form_defaults_to_draft(self):
         defaults = self.env['oidc.issuer.register'].default_get(['state'])
         self.assertEqual(defaults.get('state'), 'draft')
+
+    def test_upgrade_restores_rs256_only_for_legacy_empty_jwt_policy(self):
+        import odoo.addons.amr_resource as addon
+
+        issuer = self.issuer
+        issuer.action_to_production()
+        disabled = self.env['oidc.issuer.register'].create({
+            'issuer': 'https://disabled-policy.test', 'client_id': 'synthetic-client',
+        })
+        rs256 = self.env.ref('amr_resource.algorithm_rs256')
+        policy = self.env['oidc.issuer.algorithm.policy'].create({
+            'issuer_id': disabled.id, 'algorithm_id': rs256.id, 'enabled': False,
+        })
+        opaque = self.env['oidc.issuer.register'].create({
+            'issuer': 'https://opaque-policy.test', 'client_id': 'synthetic-client',
+            'token_profile': 'opaque',
+        })
+        path = Path(addon.__file__).parent / 'migrations' / '13.0.1.0.1' / 'post-migration.py'
+        spec = importlib.util.spec_from_file_location('amr_resource_test_migration', str(path))
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.migrate(self.env.cr, '13.0.1.0.0')
+        issuer.invalidate_cache(['algorithm_policy_ids'])
+        self.assertEqual(issuer.algorithm_policy_ids.algorithm_id, rs256)
+        self.assertTrue(issuer.algorithm_policy_ids.enabled)
+        self.assertFalse(policy.enabled)
+        self.assertFalse(opaque.algorithm_policy_ids)
+        migration.migrate(self.env.cr, '13.0.1.0.0')
+        issuer.invalidate_cache(['algorithm_policy_ids'])
+        self.assertEqual(len(issuer.algorithm_policy_ids), 1)
 
     def test_transitions_archive_and_invalid(self):
         issuer = self.issuer
@@ -233,3 +265,29 @@ class TestIssuerLifecycle(TransactionCase):
         self.assertIn(('active', '=', False), attrs['invisible'])
         for field in ('audience_ids', 'binding_ids', 'user_mapping_ids', 'algorithm_policy_ids'):
             self.assertIn('readonly', root.xpath('//field[@name="%s"]' % field)[0].get('attrs'))
+
+    def test_authorized_party_form_records(self):
+        parties = self.env['oidc.issuer.register.azp']
+        ordinary = self.env['res.users'].create({
+            'name': 'AZP ordinary', 'login': 'azp-ordinary',
+            'groups_id': [(6, 0, [self.env.ref('base.group_user').id])],
+        })
+        self.assertFalse(parties.with_user(ordinary).check_access_rights('read', raise_exception=False))
+        arch = self.env.ref('amr_resource.view_resource_issuer_form').read_combined(['arch'])['arch']
+        node = etree.fromstring(arch.encode()).xpath('//field[@name="azp_ids"]')[0]
+        self.assertIn('readonly', node.get('attrs'))
+        self.assertEqual(node.xpath('./tree/field/@name'), ['value'])
+        first = parties.create({'issuer_id': self.issuer.id, 'value': 'client-a'})
+        second = parties.create({'issuer_id': self.issuer.id, 'value': 'client-b'})
+        self.assertEqual(set(self.issuer.azp_ids.mapped('value')), {'client-a', 'client-b'})
+        first.write({'value': 'client-c'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'value': 'bad value'})
+        second.unlink()
+        self.issuer.action_to_production()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'value': 'denied'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.unlink()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            parties.create({'issuer_id': self.issuer.id, 'value': 'denied'})

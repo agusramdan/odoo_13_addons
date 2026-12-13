@@ -35,6 +35,7 @@ class AlgorithmTest(unittest.TestCase):
             client_id = 'client'
             audience_ids = Audiences()
             azp = 'client'
+            azp_ids = SimpleNamespace(mapped=lambda name: ['client'])
             allow_missing_azp = False
             token_profile = 'jwt'
             jwks_uri = 'https://issuer.example/jwks'

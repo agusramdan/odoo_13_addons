@@ -99,7 +99,7 @@ class RedirectController(Controller):
 
 EXCLUDE_MODEL = {
     'oidc.issuer.register', 'oidc.issuer.policy.snapshot',
-    'oidc.issuer.register.audience', 'oidc.issuer.subject', 'oidc.issuer.user.mapping',
+    'oidc.issuer.register.audience', 'oidc.issuer.register.azp', 'oidc.issuer.subject', 'oidc.issuer.user.mapping',
     'oidc.issuer.algorithm.policy'
 }
 

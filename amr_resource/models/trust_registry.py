@@ -28,7 +28,7 @@ _logger = logging.getLogger(__name__)
 
 TRUST_GROUP = 'amr_resource.group_oidc_trust_admin'
 CODE_GROUP = 'amr_resource.group_oidc_code_admin'
-POLICY_CHILD_MODELS = {'oidc.issuer.register.audience', 'oidc.issuer.subject',
+POLICY_CHILD_MODELS = {'oidc.issuer.register.audience', 'oidc.issuer.register.azp', 'oidc.issuer.subject',
                        'oidc.issuer.user.mapping', 'oidc.issuer.algorithm.policy'}
 
 _PROVENANCE = object()
@@ -115,9 +115,8 @@ class OidcResourceIssuer(models.Model):
     introspection_endpoint = fields.Char()
     client_id = fields.Char(required=True)
     azp = fields.Char("Authorized Party", help=(
-        "Expected exact value of the token's azp claim. This does not verify "
-        "the request origin. A missing claim is allowed only when "
-        "Allow Missing Azp is enabled."))
+        "Legacy value retained for compatibility. Configure authorized parties "
+        "in the list; this field is not used for token validation."))
     allow_missing_azp = fields.Boolean(default=False)
     credential_source = fields.Selection(
         [
@@ -143,6 +142,7 @@ class OidcResourceIssuer(models.Model):
     
     fixed_user_id = fields.Many2one('res.users', readonly=True, ondelete='restrict') 
     audience_ids = fields.One2many('oidc.issuer.register.audience', 'issuer_id')
+    azp_ids = fields.One2many('oidc.issuer.register.azp', 'issuer_id')
     binding_ids = fields.One2many('oidc.issuer.subject', 'issuer_id')
     user_mapping_ids = fields.One2many('oidc.issuer.user.mapping', 'issuer_id')
     algorithm_policy_ids = fields.One2many('oidc.issuer.algorithm.policy', 'issuer_id')
@@ -419,7 +419,7 @@ class OidcResourceIssuer(models.Model):
                 or not any(value in configured for value in audiences)):
             raise Unauthorized()
         if 'azp' in claims:
-            if not _string(claims['azp']) or claims['azp'] != profile.azp:
+            if not _string(claims['azp']) or claims['azp'] not in profile.azp_ids.mapped('value'):
                 raise Unauthorized()
         elif not profile.allow_missing_azp:
             raise Unauthorized()
@@ -732,6 +732,40 @@ class OidcPolicySnapshot(models.Model):
                 snapshot.issuer_id.id, snapshot.id, self.env.uid,
                 'snapshot_invalidated', fields.Datetime.now())
         return True
+
+
+class OidcResourceAuthorizedParty(models.Model):
+    _name = 'oidc.issuer.register.azp'
+    _description = 'Resource Issuer Authorized Party'
+    _rec_name = 'value'
+
+    value = fields.Char(required=True)
+    issuer_id = fields.Many2one('oidc.issuer.register', required=True, ondelete='cascade', index=True)
+    _sql_constraints = [('azp_unique', 'unique(issuer_id, value)', 'Authorized party must be unique per issuer.')]
+
+    @api.constrains('value')
+    def _check_value(self):
+        for record in self:
+            if not _exact_string(record.value):
+                raise ValidationError('An exact nonempty authorized party is required.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self.env['oidc.issuer.register'].browse([v['issuer_id'] for v in vals_list if v.get('issuer_id')])._check_draft_state()
+        _invalidate_request_policy()
+        return super(OidcResourceAuthorizedParty, self).create(vals_list)
+
+    def write(self, values):
+        _check_parent_issuers_draft(self)
+        if values.get('issuer_id'):
+            self.env['oidc.issuer.register'].browse(values['issuer_id'])._check_draft_state()
+        _invalidate_request_policy()
+        return super(OidcResourceAuthorizedParty, self).write(values)
+
+    def unlink(self):
+        _check_parent_issuers_draft(self)
+        _invalidate_request_policy()
+        return super(OidcResourceAuthorizedParty, self).unlink()
 
 
 class OidcResourceAudience(models.Model):
