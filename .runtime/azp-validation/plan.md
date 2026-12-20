@@ -1,0 +1,3 @@
+# AZP validation change
+
+Owner explicitly requested fixing comparison to scalar azp to use the approved azp_ids list, and confirmed no migration: administrator will refill values. Validate the token azp as one nonempty string with exact, case-sensitive membership in configured child values. Empty list rejects present azp; missing claim follows existing allow_missing_azp. Keep client_id validation unchanged. Remove scalar field from form to avoid presenting obsolete setting; retain stored field for compatibility but do not use it for validation. Update tests and user/developer docs. TDD red then green; isolated Odoo test and coverage where possible.

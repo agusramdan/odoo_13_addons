@@ -1,0 +1,3 @@
+# RS256 upgrade compatibility
+
+Owner approved the preceding proposed change by "Coba perbaiki": on module upgrade seed enabled RS256 only for existing JWT issuers with no algorithm policy; do not change issuers with existing disabled or enabled policy. Preserve no-AZP-migration decision. Discovery API: inventory repo found no caller; do not restore the old unguarded metadata fetch, as the approved proposal required assessing external callers and preserving security rather than unconditionally restoring it. Tests: native ORM red/green and idempotence, non-JWT and pre-existing policy regressions; unit coverage as applicable, real upgrade separately. Review and document limitations.
