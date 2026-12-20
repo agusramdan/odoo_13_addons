@@ -209,8 +209,45 @@ class UserDelegation(models.Model):
         return False
 
     def get_all_delegations(self, delegatee_id=None, delegator_id=None, group_id=None, company_id=None, limit=None, document_id=None):
-        return self.browse()
+        today = date.today()
+        domain = [
+            ('start_date', '<=', today),
+            ('end_date', '>=', today),
+            ('state', '=', 'active'),
+            ('active', '=', True),
+        ]
 
+        if company_id:
+            domain.extend([
+                ('delegator_id.company_ids', '=', int(company_id)),
+                ('delegatee_id.company_ids', '=', int(company_id))
+            ])
+
+        if delegatee_id:
+            if isinstance(delegatee_id, list):
+                domain.append(('delegatee_id', 'in', delegatee_id))
+            else:
+                domain.append(('delegatee_id', '=', delegatee_id))
+
+        if delegator_id:
+            if isinstance(delegator_id, list):
+                domain.append(('delegator_id', 'in', delegator_id))
+            else:
+                domain.append(('delegator_id', '=', delegator_id))
+
+        if group_id:
+            if isinstance(group_id, list):
+                domain.append(('group_id', 'in', group_id))
+            else:
+                domain.append(('group_id', '=', group_id))
+
+        if document_id:
+            domain.extend(['|',
+                ('document_option', '=', 'all'),
+                ('document_id', '=', int(document_id))
+            ])
+
+        return self.search(domain, limit=limit, order='end_date desc, start_date desc')
     @api.model
     def get_notification_user_ids(self, delegator_ids, company_id=None):
         return delegator_ids or []
