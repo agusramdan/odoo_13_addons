@@ -345,6 +345,19 @@ print(cleanup_resources([slow, Next()], None, [], timeout=1), flush=True)
             with self.assertRaises(ValueError):
                 discover(temp, 'demo')
 
+    def test_completed_untrusted_run_is_unverified_not_pass(self):
+        from lib.runner import target_evidence
+        complete = ('odoo.modules.loading: Modules loaded.\n'
+                    'odoo.modules.module: odoo.addons.demo.tests.test_x running tests.\n'
+                    'odoo.modules.module: Ran 1 test in 0.01s\n'
+                    'odoo.service.server: All post-tested in 0.01s\n')
+        self.assertEqual(target_evidence(0, complete, 'integration', 'installed', 'demo', False, log_complete=True),
+                         ('UNVERIFIED', 'NOT_VERIFIED', None))
+        self.assertEqual(target_evidence(1, complete, 'integration', 'installed', 'demo', False, log_complete=True)[0],
+                         'UNKNOWN_ERROR')
+        self.assertEqual(target_evidence(0, complete + ' ERROR failure', 'integration', 'installed', 'demo', False, log_complete=True)[0],
+                         'UNKNOWN_ERROR')
+
     def test_target_evidence_never_claims_unverified_success(self):
         from lib.runner import target_evidence
         complete = 'odoo.modules.loading: Modules loaded.\nodoo.service.server: All post-tested in 0.02s\n'
@@ -353,9 +366,9 @@ print(cleanup_resources([slow, Next()], None, [], timeout=1), flush=True)
         self.assertEqual(target_evidence(0, complete, 'integration', 'installed', 'demo', True), ('UNKNOWN_ERROR', 'UNKNOWN_ERROR', None))
         self.assertEqual(target_evidence(0, complete + zero, 'integration', 'installed', 'demo', True), ('UNKNOWN_ERROR', 'UNKNOWN_ERROR', None))
         self.assertEqual(target_evidence(0, complete + zero, 'integration', 'installed', 'demo', True, log_complete=True), ('NO_TESTS_EXECUTED', 'NO_TESTS_EXECUTED', 0))
-        self.assertEqual(target_evidence(0, complete + run, 'integration', 'installed', 'demo', True, log_complete=True), ('UNKNOWN_ERROR', 'OBSERVED_SUCCESS_NOT_VERIFIED', 1))
+        self.assertEqual(target_evidence(0, complete + run, 'integration', 'installed', 'demo', True, log_complete=True), ('UNVERIFIED', 'OBSERVED_SUCCESS_NOT_VERIFIED', 1))
         self.assertEqual(target_evidence(0, complete + run, 'integration', 'installed', 'demo', False), ('UNKNOWN_ERROR', 'NOT_VERIFIED', None))
-        self.assertEqual(target_evidence(0, complete + run, 'upgrade', 'installed', 'demo', True, log_complete=True), ('UNKNOWN_ERROR', 'OBSERVED_SUCCESS_NOT_VERIFIED', 1))
+        self.assertEqual(target_evidence(0, complete + run, 'upgrade', 'installed', 'demo', True, log_complete=True), ('UNVERIFIED', 'OBSERVED_SUCCESS_NOT_VERIFIED', 1))
         self.assertEqual(target_evidence(0, complete, 'integration', 'installed', 'demo', False), ('UNKNOWN_ERROR', 'NOT_VERIFIED', None))
 
     def test_failure_counts_require_trusted_matched_evidence(self):

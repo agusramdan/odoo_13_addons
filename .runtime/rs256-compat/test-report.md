@@ -1,0 +1,6 @@
+---
+iteration: 1
+status: ESCALATED
+escalation_target: human
+---
+TDD native red diagnostic: pre-fix run 159ed352dc964b4d86b824f07da5752e exited 1, selected test mentioned, FileNotFoundError for missing migration, Odoo summary 0 failures 1 error; runner UNKNOWN_ERROR/cleanup PASS. Green diagnostic run ab02a46b150d4d89b1548442acac3ddd exited 0, installed, selected test mentioned, no failure summary; runner UNVERIFIED/cleanup PASS, not an independent pass. Unit suite: Python 3.7.3, 94 passed, 3 warnings, 85% statement coverage (1208 statements/176 missed; excludes tests). Initial unit fixture failure corrected for Python 3.7 Mock call representation. Upgrade first run 5d22ae7dce7242a8a8cfd130f5b2eaf2 BASELINE_SETUP_FAILED; standard Odoo 13 image lacks jwt and cryptography, confirmed by importlib probe. One retry with repo-defined Dockerfile and dependency list, baseline commit be8269348ad087bcb59285906af4b20e59364c91: run 14899a0616d44081a848562c0777fe96, target_evaluated, UNVERIFIED, cleanup PASS, no native count; not proof of migration effects or independent pass. Selected native test calls migration directly; it does not prove the real upgrade automatically executed it. Browser omitted: no browser behavior changed. Git commit blocked by missing author identity; no commit created. Graphify unavailable.

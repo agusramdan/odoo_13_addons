@@ -143,6 +143,8 @@ def run_selenium(args, module, archive, dockerfile, default_dockerfile, selenium
         exit_code = test_container.wait(timeout=args.timeout)['StatusCode']
         stage = 'RESULT_EVALUATION_FAILED'
         log = bounded_log(test_container)
+        if exit_code == 0:
+            result = 'UNVERIFIED'
         if args.trust_addons:
             evidence = {0: 'OBSERVED_SUCCESS_NOT_VERIFIED', 5: 'NO_TESTS_EXECUTED'}.get(exit_code, 'UNKNOWN_ERROR')
             if exit_code == 1 and re.search(r'(?m)^(?:=+\s*)?[^\n]*\b[1-9][0-9]* failed\b[^\n]*\bin [0-9.]+s(?:\s*=+)?$', log):

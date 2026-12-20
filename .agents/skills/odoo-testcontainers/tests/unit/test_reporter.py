@@ -10,6 +10,13 @@ from lib.reporter import write_reports
 
 
 class ReporterTests(unittest.TestCase):
+    def test_unverified_is_reported_as_nonpassing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = write_reports(temp, {'run_id': 'uv', 'result': 'UNVERIFIED', 'cleanup': 'PASS'})
+            self.assertEqual(json.loads((path / 'summary.json').read_text())['result'], 'UNVERIFIED')
+            suite = ET.parse(path / 'junit.xml').getroot()
+            self.assertEqual(suite.get('errors'), '1')
+
     def test_reports_withhold_untrusted_values_and_identify_synthetic_junit(self):
         result = {'run_id': 'abc', 'result': 'UNKNOWN_ERROR', 'cleanup': 'PASS',
                   'native_test_count': None, 'phase': 'target',

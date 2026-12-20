@@ -25,6 +25,7 @@ class TrustSecurityTest(unittest.TestCase):
             client_id = 'client'
             audience_ids = Audiences()
             azp = 'client'
+            azp_ids = SimpleNamespace(mapped=lambda name: ['client'])
             allow_missing_azp = False
             def ensure_one(self):
                 return self
@@ -65,6 +66,31 @@ class TrustSecurityTest(unittest.TestCase):
         del claims['exp']
         with self.assertRaises(self.module.Unauthorized):
             profile.claims(claims, opaque=True)
+
+    def test_azp_uses_allowed_party_list(self):
+        profile = self.profile()
+        profile.azp_ids = SimpleNamespace(mapped=lambda name: ['client-a', 'client-b'])
+        for party in ('client-a', 'client-b'):
+            claims = dict(self.claims(), azp=party)
+            self.assertEqual(profile.claims(claims), claims)
+        for party in ('client', 'Client-a', '', None, ['client-a']):
+            with self.subTest(party=party), self.assertRaises(self.module.Unauthorized):
+                profile.claims(dict(self.claims(), azp=party))
+        profile.azp_ids = SimpleNamespace(mapped=lambda name: [])
+        with self.assertRaises(self.module.Unauthorized):
+            profile.claims(dict(self.claims(), azp='client-a'))
+
+    def test_missing_azp_remains_explicitly_controlled(self):
+        profile = self.profile()
+        profile.azp_ids = SimpleNamespace(mapped=lambda name: [])
+        claims = self.claims()
+        del claims['azp']
+        with self.assertRaises(self.module.Unauthorized):
+            profile.claims(claims)
+        profile.allow_missing_azp = True
+        self.assertEqual(profile.claims(claims), claims)
+        with self.assertRaises(self.module.Unauthorized):
+            profile.claims(dict(claims, azp=''))
 
     def test_verification_policy_is_owned_by_support_algorithm(self):
         self.assertFalse(hasattr(self.module.OidcResourceIssuer, '_verification_algorithms'))

@@ -1,0 +1,3 @@
+# As-is architecture
+
+The issuer form renders the scalar azp and editable audience_ids (amr_resource/views/trust_registry_views.xml). The issuer model maintains state and prevents updates outside draft; audience children define issuer_id and value, enforce per-issuer uniqueness and guard child mutations (amr_resource/models/trust_registry.py). Token claims are validated separately against scalar azp in claims(); this change does not alter that contract. Trust-admin ACL and machine RPC exclusion protect audience records (amr_resource/security/ir.model.access.csv and amr_resource/controllers/main.py).

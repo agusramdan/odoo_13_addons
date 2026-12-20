@@ -41,6 +41,7 @@ class UnitModeTests(unittest.TestCase):
                  patch('odoo_testcontainers.lib.unit.cleanup_resources', return_value='PASS'), \
                  contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(run_unit(args, module, b'archive', dockerfile), 1)
+            self.assertEqual(json.loads(output.getvalue())['result'], 'UNVERIFIED')
             self.assertEqual(json.loads(output.getvalue())['provisional_evidence'], 'OBSERVED_SUCCESS_NOT_VERIFIED')
             self.assertEqual(client.containers.create.call_args.kwargs['network_mode'], 'none')
             self.assertEqual(wrapped.put_archive.call_count, 2)

@@ -55,7 +55,7 @@ class TestChildGuards(unittest.TestCase):
                 return self
 
         base = m.OidcResourceIssuer.__mro__[1]
-        for child_cls in (m.OidcResourceAudience, m.OidcResourceBinding,
+        for child_cls in (m.OidcResourceAuthorizedParty, m.OidcResourceAudience, m.OidcResourceBinding,
                           m.OidcResourceUserMapping, m.OidcIssuerAlgorithmPolicy):
             for states in (('draft',), ('production',), ('disable',), ('draft', 'production')):
                 for operation in ('write', 'unlink'):
@@ -77,6 +77,31 @@ class TestChildGuards(unittest.TestCase):
                                 with self.assertRaises(m.ValidationError):
                                     invoke()
                                 self.assertEqual(calls, [])
+
+    def test_authorized_party_rejects_invalid_values(self):
+        check = self.m.OidcResourceAuthorizedParty._check_value
+        check([types.SimpleNamespace(value='client-a')])
+        for value in ('', 'client a', 'client\n', None):
+            with self.subTest(value=value), self.assertRaises(self.m.ValidationError):
+                check([types.SimpleNamespace(value=value)])
+
+    def test_authorized_party_create_checks_parent_before_orm(self):
+        m = self.m
+        child = m.OidcResourceAuthorizedParty.__new__(m.OidcResourceAuthorizedParty)
+        class Parents:
+            def browse(self, ids):
+                self.ids = ids
+                return self
+            def _check_draft_state(self):
+                raise m.ValidationError('not draft')
+        parents = Parents()
+        child.env = {'oidc.issuer.register': parents}
+        base = m.OidcResourceIssuer.__mro__[1]
+        with patch.object(base, 'create', create=True) as orm:
+            with self.assertRaises(m.ValidationError):
+                child.create([{'issuer_id': 42, 'value': 'client-a'}])
+            self.assertEqual(parents.ids, [42])
+            orm.assert_not_called()
 
     def test_immutable_snapshot_and_algorithm_catalog_guards(self):
         for method, args in ((self.m.OidcPolicySnapshot.write, ({},)),

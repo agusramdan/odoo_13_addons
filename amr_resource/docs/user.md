@@ -12,7 +12,7 @@ Pada company request yang benar, administrator:
 
 1. Membuat issuer HTTPS exact unik dan aktif; case/trailing slash tidak dinormalisasi. Memilih profil JWT atau opaque secara eksplisit.
 2. Menetapkan client ID dan minimal satu audience exact unik. Token cukup memiliki satu audience yang cocok (ANY).
-3. Menetapkan azp exact, atau secara eksplisit mengizinkan azp tidak hadir. Nilai azp yang hadir namun salah selalu ditolak.
+3. Pada tab **Authorized Parties**, masukkan setiap nilai azp yang diizinkan, atau secara eksplisit izinkan azp tidak hadir. Nilai azp yang hadir harus cocok persis dengan salah satu baris; daftar kosong menolak azp yang hadir. Setelah upgrade, administrator harus mengisi daftar ini secara manual; nilai azp lama tidak dipindahkan otomatis.
 4. JWT: memilih satu JWKS endpoint public HTTPS **atau** protected `local_key_ref` berisi nama parameter RSA public PEM. Opaque: menetapkan introspection endpoint public HTTPS. Endpoint lokal/private/redirect tidak didukung.
 5. Bila endpoint memerlukan client secret, memasukkan **nama reference parameter protected** pada `credential_ref`, bukan secret di form profil. Tidak pernah memasukkan private key/token ke form source atau dokumen.
 6. Memilih resolver. **Default** berarti exact issuer-subject binding; tidak dipilih otomatis. Membuat binding subject ke satu internal user aktif sesuai company. Fixed user hanya dari konfigurasi administrator; resolver method hanya allowlist. Tidak ada email/login fallback atau auto-binding.
@@ -20,6 +20,8 @@ Pada company request yang benar, administrator:
 Sumber: `models/trust_registry.py:165-384`; `models/trust_registry.py:420-442`; `models/helper.py:268-283`.
 
 ## Konfigurasi lama
+
+Saat upgrade ke versi 13.0.1.0.1, issuer JWT yang belum memiliki policy algoritma mendapat policy RS256 aktif agar perilaku lama tetap tersedia. Policy yang sudah ada tidak diubah. Administrator tetap perlu mengisi daftar **Authorized Parties** secara manual.
 
 Selector parameter `amr_resource.issuer` / `amr_resource.audience` adalah referensi key legacy, bukan URL literal atau konfigurasi trust aktif. Settings tidak lagi menampilkan selector itu sebagai cara mengaktifkan autentikasi. Freeze `web.base.url` tidak memilih issuer/audience. Jangan mengaktifkan checkbox sibling secara massal. `models/res_config_settings.py:1-55`; `views/res_config_settings_views.xml:1-172`
 
